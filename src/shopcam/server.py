@@ -54,6 +54,14 @@ def create_app(store: Store | None = None) -> FastAPI:
     def index():
         return FileResponse(STATIC / "index.html")
 
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/sw.js")
+    def service_worker():
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+
     @app.post("/api/snaps")
     async def upload(file: UploadFile = File(...), note: str = Form(""),
                      batch: str | None = Form(None), pending: bool = Form(True),

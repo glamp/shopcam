@@ -23,26 +23,24 @@ cd relay && npm install
 npx wrangler login
 npx wrangler r2 bucket create shopcam-snaps
 npx wrangler r2 bucket lifecycle add shopcam-snaps expire-7d --expire-days 7 -y
-shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
 npx wrangler deploy            # prints https://shopcam-relay.<you>.workers.dev
-cd ..
+shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
 shopcam setup-relay https://shopcam-relay.<you>.workers.dev   # checks it, prints phone URL + QR
 
-# 3. Phone notifications: install the free "ntfy" iOS app, then
-shopcam setup-notify           # prints a topic to subscribe to, sends a test push
+cd ..
 
-# 4. The Claude Code plugin (slash commands + MCP server)
+# 3. The Claude Code plugin (slash commands + MCP server)
 claude plugin marketplace add "$PWD"
 claude plugin install shopcam@shopcam
 ```
 
-On the iPhone, open the URL `shopcam url` prints, then use **Share → Add to Home Screen**.
+On the iPhone, open the URL `shopcam url` prints, use **Share → Add to Home Screen**, then open shopcam from the Home Screen and tap **Turn on** for notifications (iOS 16.4+ Web Push, sent by the relay). `shopcam setup-notify` (the ntfy app) still works as a fallback.
 
 ## How it works
 
 - The phone page (`src/shopcam/static/index.html`) is served by the relay Worker (`relay/src/worker.js`, R2 storage). A local fallback, `shopcam serve`, runs a FastAPI server on port 8765. Photos upload as soon as you take them, and the note follows when you hit Send, so dictating doesn't slow the upload.
 - `shopcam mcp` is an MCP server (stdio). Before answering, it syncs new photos from the relay into `~/shopcam`. Its tools are `list_snaps`, `get_snap`, `get_recent`, `show_snaps`, `get_image_crop` (full-resolution zoom), `wait_for_snap` and `request_photo`.
-- `request_photo` posts the request to the relay, pushes to ntfy, and waits for the next photo and its note. The phone page polls the request and shows it at the top.
+- `request_photo` posts the request to the relay, has the relay send a Web Push to the phone app (falling back to ntfy if no phone has notifications on), and waits for the next photo and its note. The phone page polls the request and shows it at the top.
 
 ## Landing page
 

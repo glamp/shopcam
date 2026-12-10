@@ -1,0 +1,13 @@
+{
+  "name": "shopcam",
+  "short_name": "shopcam",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#8f6d49",
+  "theme_color": "#8f6d49",
+  "icons": [
+    { "src": "static/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

@@ -63,8 +63,10 @@ class Relay:
 
     # ---- requests (Claude → phone) -----------------------------------------
 
-    def set_request(self, req: dict) -> None:
-        self._json("PUT", "api/request", {"id": req["id"], "text": req["text"]})
+    def set_request(self, req: dict) -> int:
+        """Post Claude's request; the relay pushes it to the phone app. Returns how many phones got it."""
+        r = self._json("PUT", "api/request", {"id": req["id"], "text": req["text"]})
+        return int((r or {}).get("pushed", 0)) if isinstance(r, dict) else 0
 
     def clear_request(self, req_id: str) -> None:
         self._call("DELETE", f"api/request?id={req_id}")

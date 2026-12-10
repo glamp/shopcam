@@ -74,7 +74,7 @@
          color: var(--lcd-ink); background: var(--lcd); box-shadow: inset 0 0 0 2px #0e0f10, inset 0 3px 4px #0003; }
   .phone { justify-self: center; width: min(320px, 80vw); padding: 12px; border-radius: 46px; background: #101112;
            box-shadow: 0 0 0 2px #3a3b3f, 0 30px 60px #0008; }
-  .phone img { display: block; width: 100%; border-radius: 36px; }
+  .phone img { display: block; width: 100%; height: auto; aspect-ratio: 780 / 1688; border-radius: 36px; background: #1d1e20; }
 
   /* terminal */
   section { margin-top: 70px; }
@@ -148,9 +148,9 @@
 <div class="wrap">
 
 <header class="plate">
-  <img src="icon.png" alt="">
+  <img src="icon.png" width="40" height="40" alt="">
   <div><b>SHOPCAM</b><small>PHOTO GAUGE · MOD. SC-1</small></div>
-  <nav><a href="#how">How it works</a><a href="#specs">Specs</a><a href="#setup">Setup</a><a href="https://github.com/glamp/shopcam">GitHub</a></nav>
+  <nav><a href="#how">How it works</a><a href="#specs">Specs</a><a href="#setup">Setup</a><a href="#mat">Print the mat</a><a href="https://github.com/glamp/shopcam">GitHub</a></nav>
   <div class="scale"></div>
 </header>
 
@@ -165,7 +165,7 @@
       <a class="btn sec" href="https://github.com/glamp/shopcam">View on GitHub</a>
     </div>
   </div>
-  <div class="phone"><img src="phone-compose.jpg" alt="The shopcam phone page: Claude's request on graph paper, the photo just taken, a dictated note and a Send to Claude button."></div>
+  <div class="phone"><img src="phone-compose.jpg" width="780" height="1688" alt="The shopcam phone page: Claude's request on graph paper, the photo just taken, a dictated note and a Send to Claude button."></div>
 </div>
 
 <section>
@@ -177,7 +177,7 @@
 
 <span class="a">⏺</span> shopcam · request_photo <span class="d">(what: "Mug from the side, handle in frame")</span>
   <span class="g">✓</span> 1 photo · 3024×4032 · note: <span class="u">"handle is about 12 mm thick where it meets the cup"</span>
-  <span class="shot"><img src="mug.jpg" alt=""></span>
+  <span class="shot"><img src="mug.jpg" width="200" height="150" alt=""></span>
 
 <span class="a">⏺</span> shopcam · get_image_crop <span class="d">(x: 0.62, y: 0.28, w: 0.3, h: 0.35)</span>
 
@@ -216,17 +216,18 @@
   <div class="specs">
     <div class="graph" style="overflow:hidden">
       <table>
-        <tr><th>Cost</th><td><b>$0</b>. Runs on your own Cloudflare free tier.</td></tr>
+        <tr><th>Cost</th><td><b>$0</b>. Runs on your own free Cloudflare account (Workers, R2, Workers AI).</td></tr>
         <tr><th>Phone → Claude</th><td>About <b>1 s</b> after you hit Send, from any network, cellular included.</td></tr>
-        <tr><th>Phone app</th><td>None to install. A web page on your home screen, plus the free ntfy app for the buzz.</td></tr>
-        <tr><th>Dictation</th><td>Whisper on Cloudflare Workers AI, in your account.</td></tr>
+        <tr><th>Phone app</th><td>Nothing from the App Store. Add the page to your Home Screen and it runs as an app, with its own notifications (iOS 16.4+).</td></tr>
+        <tr><th>Dictation</th><td>Whisper on Workers AI, in your Cloudflare account.</td></tr>
         <tr><th>Resolution</th><td><b>1568 px</b> overview to Claude, <b>full-res</b> crops on demand.</td></tr>
+        <tr><th>Measuring</th><td>Printed ArUco mat, flattened to <b>0.05 mm/px</b>. Edges snap; target <b>±0.2 mm</b>.</td></tr>
         <tr><th>Storage</th><td>Photos live on your Mac in <b>~/shopcam</b>. The relay deletes its copy after <b>7 days</b>.</td></tr>
         <tr><th>Access</th><td>One secret URL. No accounts, no third-party AI services.</td></tr>
-        <tr><th>Needs</th><td>Mac, iPhone, Claude Code, uv, a Cloudflare account.</td></tr>
+        <tr><th>Needs</th><td>Mac, iPhone, Claude Code, uv, Node.js, a free Cloudflare account.</td></tr>
       </table>
     </div>
-    <div class="soon card">
+    <div class="soon card" id="mat">
       <span class="lcd">NEW · MEASURE MODE</span>
       <h3>Measure mode</h3>
       <svg class="mat" viewBox="0 0 280 110" aria-hidden="true">
@@ -261,27 +262,26 @@
 git clone https://github.com/glamp/shopcam &amp;&amp; cd shopcam
 uv tool install --editable .
 
-<span class="c"># 2. the relay, on your Cloudflare account</span>
+<span class="c"># 2. the relay, on your free Cloudflare account</span>
 cd relay &amp;&amp; npm install &amp;&amp; npx wrangler login
 npx wrangler r2 bucket create shopcam-snaps
+npx wrangler r2 bucket lifecycle add shopcam-snaps expire-7d --expire-days 7 -y
+npx wrangler deploy                <span class="c"># prints https://shopcam-relay.&lt;you&gt;.workers.dev</span>
 shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
-npx wrangler deploy
 shopcam setup-relay <span class="a">https://shopcam-relay.&lt;you&gt;.workers.dev</span>   <span class="c"># prints your phone URL + QR</span>
+cd ..
 
-<span class="c"># 3. the buzz: install "ntfy" on the iPhone, then</span>
-shopcam setup-notify
-
-<span class="c"># 4. the Claude Code plugin</span>
+<span class="c"># 3. the Claude Code plugin</span>
 claude plugin marketplace add "$PWD"
 claude plugin install shopcam@shopcam</pre>
   </div>
-  <p class="note">On the iPhone, open the URL from step 2 and use Share → Add to Home Screen. Treat that URL like a password: it's the only key.</p>
+  <p class="note"><b>On the iPhone:</b> scan the QR, tap Share → <b>Add to Home Screen</b>, open shopcam from the Home Screen and tap <b>Turn on</b> for notifications. Treat that URL like a password: it's the only key.</p>
 </section>
 
 <footer>
   <div class="plate">
-    <img src="icon.png" alt="">
-    <p class="label" style="font-size:12px">Built in Colorado &nbsp;•&nbsp; <svg width="27" height="18" viewBox="0 0 24 16" role="img" aria-label="Colorado flag" style="vertical-align:-4px;border-radius:2px;box-shadow:0 0 0 1px #0003"><rect width="24" height="16" fill="#002868"/><rect y="5.33" width="24" height="5.34" fill="#fff"/><path d="M11.9 5.1A4.1 4.1 0 1 0 11.9 10.9" fill="none" stroke="#bf0a30" stroke-width="2.7"/><circle cx="9" cy="8" r="2.05" fill="#ffd700"/></svg></p><a class="label" style="margin-left:auto;font-size:12px;text-decoration:none" href="https://github.com/glamp/shopcam">GitHub</a>
+    <img src="icon.png" width="40" height="40" alt="">
+    <p class="label" style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;margin:0">Built in Colorado<span>•</span><svg width="27" height="18" viewBox="0 0 24 16" role="img" aria-label="Colorado flag" style="vertical-align:-4px;border-radius:2px;box-shadow:0 0 0 1px #0003"><rect width="24" height="16" fill="#002868"/><rect y="5.33" width="24" height="5.34" fill="#fff"/><path d="M11.9 5.1A4.1 4.1 0 1 0 11.9 10.9" fill="none" stroke="#bf0a30" stroke-width="2.7"/><circle cx="9" cy="8" r="2.05" fill="#ffd700"/></svg></p><a class="label" style="margin-left:auto;font-size:12px;text-decoration:none" href="https://github.com/glamp/shopcam">GitHub</a>
     <div class="scale"></div>
   </div>
 </footer>

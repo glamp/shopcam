@@ -9,11 +9,16 @@
 //   snaps/<id>.jpg    the upload as sent
 //   meta/<id>.json    {id, created_ts, note, pending, batch, request, updated_ts}
 //   request.json      what Claude is currently asking for, if anything
+//   push/subs.json    Web Push subscriptions of the installed phone app(s)
+//   push/vapid.json   the VAPID key pair, made on first use
 // Ids sort by time (UTC ms), so "newer than X" is an R2 startAfter listing.
 // Objects expire through an R2 lifecycle rule (see README); the Mac keeps its own copy.
 
 import PAGE from "../../src/shopcam/static/index.html";
 import ICON from "../../src/shopcam/static/icon.png";
+import MANIFEST from "../../src/shopcam/static/manifest.webmanifest";
+import SW from "../../src/shopcam/static/sw.js";
+import { sendPush, vapidKeys } from "./webpush.js";
 
 const MAX_BYTES = 40 * 1024 * 1024;
 
@@ -73,11 +78,43 @@ function base64(buf) {
   return btoa(s);
 }
 
+async function loadSubs(env) {
+  const obj = await env.SNAPS.get("push/subs.json");
+  return obj ? obj.json() : [];
+}
+
+// Push to every installed phone. Returns how many accepted it.
+async function pushAll(env, message) {
+  const subs = await loadSubs(env);
+  if (!subs.length) return 0;
+  const keys = await vapidKeys(env.SNAPS);
+  const status = await Promise.all(subs.map((s) => sendPush(s, message, keys).catch(() => 0)));
+  const alive = subs.filter((_, i) => status[i] !== 404 && status[i] !== 410);
+  if (alive.length !== subs.length) await env.SNAPS.put("push/subs.json", JSON.stringify(alive));
+  return status.filter((c) => c >= 200 && c < 300).length;
+}
+
 async function handleApi(request, env, path) {
   const method = request.method;
 
   if (path === "api/config" && method === "GET") {
-    return json({ transcribe: !!env.AI });
+    return json({ transcribe: !!env.AI, push: true });
+  }
+
+  if (path === "api/push/key" && method === "GET") {
+    return json({ publicKey: (await vapidKeys(env.SNAPS)).publicKey });
+  }
+  if (path === "api/push/subscribe" && method === "POST") {
+    const sub = await request.json();
+    if (!sub?.endpoint?.startsWith("https://") || !sub.keys?.p256dh || !sub.keys?.auth) return json({ error: "bad subscription" }, 400);
+    const subs = (await loadSubs(env)).filter((s) => s.endpoint !== sub.endpoint);
+    subs.push({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, added: Date.now() });
+    await env.SNAPS.put("push/subs.json", JSON.stringify(subs.slice(-10)));
+    return json({ ok: true, devices: Math.min(subs.length, 10) });
+  }
+  if (path === "api/push/test" && method === "POST") {
+    const sent = await pushAll(env, { title: "shopcam", body: "Notifications are on. Claude can ask for photos now.", tag: "test" });
+    return json({ sent });
   }
 
   // The page's mic button: audio clip in, text out (Workers AI Whisper).
@@ -165,7 +202,9 @@ async function handleApi(request, env, path) {
       const req = { id: String(body.id || crypto.randomUUID().slice(0, 8)), text: String(body.text || "").trim(),
                     created: new Date().toISOString() };
       await env.SNAPS.put("request.json", JSON.stringify(req));
-      return json(req);
+      const pushed = body.push === false ? 0
+        : await pushAll(env, { title: "Claude wants a photo", body: req.text, tag: "request", url: "./" });
+      return json({ ...req, pushed });
     }
     if (method === "DELETE") {
       const url = new URL(request.url);
@@ -196,6 +235,12 @@ export default {
         headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
                    "Referrer-Policy": "no-referrer" },
       });
+    }
+    if (path === "manifest.webmanifest") {
+      return new Response(MANIFEST, { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "no-store" } });
+    }
+    if (path === "sw.js") {
+      return new Response(SW, { headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" } });
     }
     if (path === "static/icon.png") {
       return new Response(ICON, { headers: { "Content-Type": "image/png", "Cache-Control": "max-age=86400" } });

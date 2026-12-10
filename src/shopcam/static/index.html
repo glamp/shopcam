@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="shopcam">
 <meta name="theme-color" content="#8c6a47">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="static/icon.png">
 <link rel="icon" href="static/icon.png">
 <title>shopcam</title>
@@ -62,6 +63,15 @@
   .conn i { width: 10px; height: 10px; border-radius: 50%; background: var(--lamp); box-shadow: 0 0 8px var(--lamp), 0 0 0 2px #0002; }
   .conn span { font: 700 9px/1 var(--mono); letter-spacing: .14em; color: #555a60; }
   .conn.off i { background: var(--red); box-shadow: 0 0 8px var(--red), 0 0 0 2px #0002; }
+
+  /* ---- notifications setup ---- */
+  #notif { display: none; margin-top: 14px; padding: 14px; align-items: center; gap: 12px; }
+  #notif.on { display: flex; }
+  #notif p { flex: 1; margin: 0; font-size: 14.5px; line-height: 1.35; color: #d8d4cc; }
+  #notif p b { color: var(--fg); }
+  #notif .go { flex: 0 0 auto; height: 40px; padding: 0 14px; border-radius: 6px; background: var(--amber); color: #241500; font-weight: 700; }
+  #notif .x { flex: 0 0 auto; width: 30px; height: 30px; color: var(--dim); font-size: 20px; }
+  #notif svg.share { display: inline; vertical-align: -3px; }
 
   /* ---- work order on graph paper ---- */
   #ask { display: none; margin-top: 18px; color: var(--ink); border-radius: 4px; overflow: hidden; box-shadow: 0 8px 20px #0005;
@@ -193,6 +203,8 @@
   </div>
   <div class="conn" id="conn"><i></i><span>LINK</span></div>
 </header>
+
+<div id="notif" class="card"></div>
 
 <div id="ask">
   <div class="tb">
@@ -439,9 +451,62 @@ function setConn(ok) {
 }
 
 async function loadConfig() {
-  let can = false;
-  try { can = !!(await (await fetch("api/config")).json()).transcribe; } catch {}
-  $("mic").hidden = !(can && navigator.mediaDevices && window.MediaRecorder);
+  let cfg = {};
+  try { cfg = await (await fetch("api/config")).json(); } catch {}
+  $("mic").hidden = !(cfg.transcribe && navigator.mediaDevices && window.MediaRecorder);
+  if (cfg.push) setupPush();
+}
+
+// ---- notifications (Home Screen web app + Web Push) -----------------------------
+
+const SHARE = '<svg class="share" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let swReg = null;
+
+function notifBar(html) {
+  const n = $("notif");
+  n.innerHTML = html || "";
+  n.classList.toggle("on", !!html);
+  const x = n.querySelector(".x");
+  if (x) x.onclick = () => { localStorage.setItem("notifHint", "no"); notifBar(""); };
+  const go = n.querySelector(".go");
+  if (go) go.onclick = enablePush;
+}
+
+async function setupPush() {
+  if (!("serviceWorker" in navigator)) return;
+  try { swReg = await navigator.serviceWorker.register("sw.js"); } catch { return; }
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.type === "refresh") { loadRequest(); loadRecent(); } });
+  if (!("PushManager" in window) || !("Notification" in window)) {
+    if (isIOS && !standalone() && localStorage.getItem("notifHint") !== "no")
+      notifBar(`<p><b>Get Claude's requests as notifications.</b> Tap ${SHARE} then <b>Add to Home Screen</b>, and open shopcam from there.</p><button class="x" aria-label="Dismiss">×</button>`);
+    return;
+  }
+  const sub = await swReg.pushManager.getSubscription();
+  if (Notification.permission === "granted" && sub) { saveSub(sub); return; }
+  if (Notification.permission === "denied") {
+    notifBar(`<p><b>Notifications are off.</b> Turn them on in Settings → Notifications → shopcam.</p><button class="x" aria-label="Dismiss">×</button>`);
+    return;
+  }
+  notifBar(`<p><b>Get a buzz when Claude needs a photo.</b></p><button class="go">Turn on</button>`);
+}
+
+async function enablePush() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { setupPush(); return; }
+    const { publicKey } = await (await fetch("api/push/key")).json();
+    const key = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - publicKey.length % 4) % 4)), (c) => c.charCodeAt(0));
+    const sub = await swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await saveSub(sub);
+    notifBar("");
+    fetch("api/push/test", { method: "POST" });
+  } catch (e) { toast("Couldn't turn on notifications: " + e.message); }
+}
+
+function saveSub(sub) {
+  return fetch("api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
 }
 
 loadConfig(); loadRecent(); loadRequest();

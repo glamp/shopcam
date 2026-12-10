@@ -233,13 +233,17 @@ async def request_photo(what: str = "", timeout_s: int = 300) -> list:
     """
     req = store().set_request(what or "Snap whatever you want to show Claude")
     relay = Relay.from_config(store())
-    problem = None
+    problem, pushed = None, 0
     if relay:
         try:
-            relay.set_request(req)
+            pushed = relay.set_request(req)  # the phone app's own notification (Web Push)
         except RelayError as e:
             problem = f"relay unreachable ({e})"
-    problem = push(store(), req["text"]) or problem
+    if not pushed:  # no installed app with notifications on: fall back to ntfy if set up
+        ntfy = push(store(), req["text"])
+        if ntfy:
+            problem = problem or ("notifications aren't on: open shopcam from the Home Screen "
+                                  "and tap Turn on" if relay else ntfy)
     try:
         out = await _wait(timeout_s, wait_for_note=True)
     finally:

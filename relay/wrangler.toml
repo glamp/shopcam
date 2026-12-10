@@ -5,6 +5,7 @@ compatibility_date = "2026-12-01"
 rules = [
   { type = "Text", globs = ["**/*.html"], fallthrough = true },
   { type = "Data", globs = ["**/*.png"], fallthrough = true },
+  { type = "Text", globs = ["**/*.webmanifest", "**/static/sw.js"], fallthrough = true },
 ]
 
 [[r2_buckets]]
