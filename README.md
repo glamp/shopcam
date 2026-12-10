@@ -1,5 +1,7 @@
 # shopcam
 
+**https://shopcam.dev**
+
 Get photos from your iPhone into Claude Code. Snap a photo, dictate a note, and Claude sees both.
 
 - **`/shopcam:takephoto [what]`**: pushes a notification to your phone ("Claude wants a photo: hinge from the side"). Tap it, shoot, dictate a note, and hit Send. Claude was waiting and picks it up right away.
