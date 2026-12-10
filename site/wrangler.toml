@@ -1,0 +1,6 @@
+# Landing page: a static-assets Worker. Deploy: cd site && npx wrangler deploy
+name = "shopcam-site"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./public"

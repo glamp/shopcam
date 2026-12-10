@@ -44,7 +44,7 @@ On the iPhone, open the URL `shopcam url` prints, then use **Share → Add to Ho
 
 ## Landing page
 
-`site/` is a static page (no build step). Deploy with `npx wrangler pages deploy site --project-name shopcam`.
+`site/public/` is a static page (no build step), served by a static-assets Worker. Deploy with `cd site && npx wrangler deploy`.
 
 ## Dev
 
