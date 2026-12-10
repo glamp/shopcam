@@ -3,6 +3,7 @@ name = "shopcam"
 version = "0.1.0"
 description = "Snap photos (and later, calibrated measurements) on your phone; Claude reads them over MCP"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "fastapi>=0.115",
