@@ -1,0 +1,6 @@
+{
+  "name": "shopcam",
+  "description": "Phone photos into Claude Code. /shopcam:takephoto pings your phone and waits for the shot; /shopcam:lastphoto pulls the most recent one.",
+  "version": "0.1.0",
+  "keywords": ["camera", "photos", "phone", "mcp"]
+}

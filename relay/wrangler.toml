@@ -1,0 +1,16 @@
+name = "shopcam-relay"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+rules = [
+  { type = "Text", globs = ["**/*.html"], fallthrough = true },
+  { type = "Data", globs = ["**/*.png"], fallthrough = true },
+]
+
+[[r2_buckets]]
+binding = "SNAPS"
+bucket_name = "shopcam-snaps"
+
+# Workers AI: Whisper for the page's dictation button
+[ai]
+binding = "AI"

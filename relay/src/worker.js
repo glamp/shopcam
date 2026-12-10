@@ -1,0 +1,209 @@
+// shopcam relay: lets the phone send photos to the Mac from any network.
+//
+// Everything lives under /t/<SHOPCAM_TOKEN>/, so the token in the URL is the only
+// credential. The phone's home-screen icon keeps that URL, and the Mac's MCP
+// server polls the same API. The phone page is the same index.html the local
+// server serves; it uses relative paths, so it works under either prefix.
+//
+// R2 layout (bucket binding SNAPS):
+//   snaps/<id>.jpg    the upload as sent
+//   meta/<id>.json    {id, created_ts, note, pending, batch, request, updated_ts}
+//   request.json      what Claude is currently asking for, if anything
+// Ids sort by time (UTC ms), so "newer than X" is an R2 startAfter listing.
+// Objects expire through an R2 lifecycle rule (see README); the Mac keeps its own copy.
+
+import PAGE from "../../src/shopcam/static/index.html";
+import ICON from "../../src/shopcam/static/icon.png";
+
+const MAX_BYTES = 40 * 1024 * 1024;
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+
+function timingSafeEqual(a, b) {
+  const enc = new TextEncoder();
+  const x = enc.encode(a), y = enc.encode(b);
+  if (x.length !== y.length) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+function newId(now) {
+  const d = new Date(now);
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  const stamp = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-` +
+    `${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}${p(d.getUTCMilliseconds(), 3)}`;
+  const rand = [...crypto.getRandomValues(new Uint8Array(2))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${stamp}-${rand}`;
+}
+
+const validId = (id) => /^[0-9]{8}-[0-9]{9}-[0-9a-f]{4}$/.test(id);
+
+async function readMeta(env, id) {
+  const obj = await env.SNAPS.get(`meta/${id}.json`);
+  return obj ? obj.json() : null;
+}
+
+async function listMetas(env, { since, limit }) {
+  // Newest `limit` metas, or every meta with id > since, oldest first.
+  let keys = [], cursor;
+  do {
+    const page = await env.SNAPS.list({
+      prefix: "meta/", cursor,
+      ...(since && !cursor ? { startAfter: `meta/${since}.json` } : {}),
+    });
+    keys.push(...page.objects.map((o) => o.key));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  if (!since) keys = keys.slice(-limit);
+  const metas = await Promise.all(keys.map((k) => env.SNAPS.get(k).then((o) => o && o.json())));
+  return metas.filter(Boolean);
+}
+
+const WHISPER = "@cf/openai/whisper-large-v3-turbo";
+const MAX_AUDIO = 8 * 1024 * 1024;
+
+function base64(buf) {
+  let s = "";
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function handleApi(request, env, path) {
+  const method = request.method;
+
+  if (path === "api/config" && method === "GET") {
+    return json({ transcribe: !!env.AI });
+  }
+
+  // The page's mic button: audio clip in, text out (Workers AI Whisper).
+  if (path === "api/transcribe" && method === "POST") {
+    if (!env.AI) return json({ error: "transcription not configured" }, 501);
+    const buf = new Uint8Array(await request.arrayBuffer());
+    if (!buf.length) return json({ error: "no audio" }, 400);
+    if (buf.length > MAX_AUDIO) return json({ error: "clip too long" }, 413);
+    const r = await env.AI.run(WHISPER, { audio: base64(buf), language: "en" });
+    return json({ text: (r.text || "").trim() });
+  }
+
+  if (path === "api/snaps" && method === "POST") {
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!file || typeof file === "string" || !file.size) return json({ error: "no file" }, 400);
+    if (file.size > MAX_BYTES) return json({ error: "file too large" }, 413);
+    const now = Date.now();
+    const id = newId(now);
+    const req = await env.SNAPS.get("request.json").then((o) => o && o.json());
+    const meta = {
+      id,
+      created_ts: now / 1000,
+      updated_ts: now / 1000,
+      filename: file.name || "photo.jpg",
+      note: (form.get("note") || "").trim(),
+      pending: form.get("pending") !== "false",
+      batch: form.get("batch") || null,
+      request: req && form.get("request_id") === req.id ? req.text : null,
+    };
+    await env.SNAPS.put(`snaps/${id}.jpg`, file.stream(), {
+      httpMetadata: { contentType: file.type || "image/jpeg" },
+    });
+    await env.SNAPS.put(`meta/${id}.json`, JSON.stringify(meta));
+    return json(meta);
+  }
+
+  let m = path.match(/^api\/snaps\/([^/]+)$/);
+  if (m && method === "GET") {
+    const meta = validId(m[1]) ? await readMeta(env, m[1]) : null;
+    return meta ? json(meta) : json({ error: "no such snap" }, 404);
+  }
+  if (m && method === "PATCH") {
+    if (!validId(m[1])) return json({ error: "no such snap" }, 404);
+    const meta = await readMeta(env, m[1]);
+    if (!meta) return json({ error: "no such snap" }, 404);
+    const body = await request.json();
+    if (typeof body.note === "string") meta.note = body.note.trim();
+    if (typeof body.pending === "boolean") meta.pending = body.pending;
+    meta.updated_ts = Date.now() / 1000;
+    await env.SNAPS.put(`meta/${meta.id}.json`, JSON.stringify(meta));
+    return json(meta);
+  }
+
+  if (path === "api/snaps" && method === "GET") {
+    const url = new URL(request.url);
+    const since = url.searchParams.get("since");
+    const limit = Math.min(Number(url.searchParams.get("limit")) || 30, 200);
+    if (since && !validId(since)) return json({ error: "bad since" }, 400);
+    const metas = await listMetas(env, { since, limit });
+    // The phone page wants newest first; the Mac passes since and wants oldest first.
+    return json(since ? metas : metas.reverse());
+  }
+
+  m = path.match(/^snaps\/([^/]+)\/(thumb|image)\.jpg$/);
+  if (m && method === "GET") {
+    if (!validId(m[1])) return new Response("not found", { status: 404 });
+    const obj = await env.SNAPS.get(`snaps/${m[1]}.jpg`);
+    if (!obj) return new Response("not found", { status: 404 });
+    return new Response(obj.body, {
+      headers: {
+        "Content-Type": obj.httpMetadata?.contentType || "image/jpeg",
+        "Cache-Control": "private, max-age=86400",
+      },
+    });
+  }
+
+  if (path === "api/request") {
+    if (method === "GET") {
+      const obj = await env.SNAPS.get("request.json");
+      return json(obj ? await obj.json() : {});
+    }
+    if (method === "PUT") {
+      const body = await request.json();
+      const req = { id: String(body.id || crypto.randomUUID().slice(0, 8)), text: String(body.text || "").trim(),
+                    created: new Date().toISOString() };
+      await env.SNAPS.put("request.json", JSON.stringify(req));
+      return json(req);
+    }
+    if (method === "DELETE") {
+      const url = new URL(request.url);
+      const want = url.searchParams.get("id");
+      const obj = await env.SNAPS.get("request.json");
+      const cur = obj ? await obj.json() : null;
+      if (cur && (!want || cur.id === want)) await env.SNAPS.delete("request.json");
+      return json({ ok: true });
+    }
+  }
+
+  return json({ error: "not found" }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const m = url.pathname.match(/^\/t\/([^/]+)(\/.*)?$/);
+    if (!m || !env.SHOPCAM_TOKEN || !timingSafeEqual(m[1], env.SHOPCAM_TOKEN)) {
+      return new Response("not found", { status: 404 });
+    }
+    // Relative links in the page need the trailing slash.
+    if (!m[2]) return Response.redirect(`${url.origin}/t/${m[1]}/`, 302);
+    const path = m[2].slice(1);
+
+    if (path === "" && request.method === "GET") {
+      return new Response(PAGE, {
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+                   "Referrer-Policy": "no-referrer" },
+      });
+    }
+    if (path === "static/icon.png") {
+      return new Response(ICON, { headers: { "Content-Type": "image/png", "Cache-Control": "max-age=86400" } });
+    }
+    try {
+      return await handleApi(request, env, path);
+    } catch (e) {
+      return json({ error: String(e) }, 500);
+    }
+  },
+};

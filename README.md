@@ -1,0 +1,59 @@
+# shopcam
+
+Get photos from your iPhone into Claude Code. Snap a photo, dictate a note, and Claude sees both.
+
+- **`/shopcam:takephoto [what]`**: pushes a notification to your phone ("Claude wants a photo: hinge from the side"). Tap it, shoot, dictate a note, and hit Send. Claude was waiting and picks it up right away.
+- **`/shopcam:lastphoto [N]`**: Claude looks at the last photo, or the last N, with their notes.
+- **`/shopcam:showphotos [N]`**: opens them in Preview on your Mac so you can check they're the right ones. You can also run `shopcam open 3` from a terminal.
+- You can also just snap something from the home-screen icon, then tell Claude "see the last photo."
+
+The phone talks to a small Cloudflare Worker (`relay/`), so it works from any network, including cellular. The Mac pulls new photos into `~/shopcam/snaps/`, and the relay drops its copies after 7 days. The token in the phone URL is the only key, so treat that URL like a password. Without a relay, the same page runs on your LAN with `shopcam serve`.
+
+## Setup (once)
+
+```sh
+# 1. Get the code and install the CLI (editable, so code changes apply without reinstalling)
+git clone https://github.com/glamp/shopcam && cd shopcam
+uv tool install --editable .
+
+# 2. Deploy the relay to your Cloudflare account
+cd relay && npm install
+npx wrangler login
+npx wrangler r2 bucket create shopcam-snaps
+npx wrangler r2 bucket lifecycle add shopcam-snaps expire-7d --expire-days 7 -y
+shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
+npx wrangler deploy            # prints https://shopcam-relay.<you>.workers.dev
+cd ..
+shopcam setup-relay https://shopcam-relay.<you>.workers.dev   # checks it, prints phone URL + QR
+
+# 3. Phone notifications: install the free "ntfy" iOS app, then
+shopcam setup-notify           # prints a topic to subscribe to, sends a test push
+
+# 4. The Claude Code plugin (slash commands + MCP server)
+claude plugin marketplace add "$PWD"
+claude plugin install shopcam@shopcam
+```
+
+On the iPhone, open the URL `shopcam url` prints, then use **Share → Add to Home Screen**.
+
+## How it works
+
+- The phone page (`src/shopcam/static/index.html`) is served by the relay Worker (`relay/src/worker.js`, R2 storage). A local fallback, `shopcam serve`, runs a FastAPI server on port 8765. Photos upload as soon as you take them, and the note follows when you hit Send, so dictating doesn't slow the upload.
+- `shopcam mcp` is an MCP server (stdio). Before answering, it syncs new photos from the relay into `~/shopcam`. Its tools are `list_snaps`, `get_snap`, `get_recent`, `show_snaps`, `get_image_crop` (full-resolution zoom), `wait_for_snap` and `request_photo`.
+- `request_photo` posts the request to the relay, pushes to ntfy, and waits for the next photo and its note. The phone page polls the request and shows it at the top.
+
+## Landing page
+
+`site/` is a static page (no build step). Deploy with `npx wrangler pages deploy site --project-name shopcam`.
+
+## Dev
+
+```sh
+uv run pytest
+uv run shopcam serve --port 8799
+# relay end-to-end (local wrangler dev, no Cloudflare): see the header of relay/e2e_relay.py
+```
+
+## Next: measurements
+
+Calibrated snaps come next. You lay the part on a printed ChArUco mat, and shopcam corrects the photo to a true top-down view at 0.05 mm per pixel. You mark it up with distance, circle and outline tools, and Claude reads named dimensions and outlines in mm for build123d.

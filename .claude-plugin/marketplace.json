@@ -1,0 +1,11 @@
+{
+  "name": "shopcam",
+  "owner": { "name": "glamp" },
+  "plugins": [
+    {
+      "name": "shopcam",
+      "source": "./plugin",
+      "description": "Phone photos into Claude Code: /shopcam:lastphoto, /shopcam:takephoto"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "shopcam": {
+      "command": "shopcam",
+      "args": ["mcp"]
+    }
+  }
+}
