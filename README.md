@@ -56,6 +56,14 @@ uv run shopcam serve --port 8799
 # relay end-to-end (local wrangler dev, no Cloudflare): see the header of relay/e2e_relay.py
 ```
 
-## Next: measurements
+## Measure mode
 
-Calibrated snaps come next. You lay the part on a printed ChArUco mat, and shopcam corrects the photo to a true top-down view at 0.05 mm per pixel. You mark it up with distance, circle and outline tools, and Claude reads named dimensions and outlines in mm for build123d.
+Print the mat (`shopcam mat`, or the PDFs on https://shopcam.dev), lay the part in the white area, and shoot from straight above with the markers in frame. Any photo that shows the mat is recognised as it syncs to your Mac and flattened to a true top view at 20 px/mm (`flat.jpg` next to the photo).
+
+- **`/shopcam:measure foot_length pin_hole`** (or Claude calling `request_measurements`) opens the measuring page on your Mac with that checklist. You get Distance (ends snap to the edge), Diameter (circle fit on about 180 edge points), Outline (traces the part, holes included) and Angle. Then hit Send.
+- Edges raised off the paper: set "height above mat" and it corrects the parallax using the camera height found from the photo.
+- `get_outline` returns a polygon in mm (y up, origin bottom-left), ready for build123d or OpenSCAD.
+- Check your print: calipers across the black bar should read 100.0 mm. If not, run `shopcam mat-scale 99.6`, which corrects all mat photos.
+- `shopcam measure [id]` opens the page without Claude.
+
+On synthetic photos (perspective, blur, noise, clicks about 1 mm off) the error is ≤ 0.05 mm. Real photos add lens distortion and shadows, so the target is ±0.2 mm. Dark parts on the white mat measure best.

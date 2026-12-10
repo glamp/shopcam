@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/icon.png">
+<title>shopcam · measure</title>
+<style>
+  :root {
+    --hole: #3f2c1a; --hole-rim: #6b4e31; --ink: #17181a;
+    --steel-hi: #e9ebed; --steel-lo: #b3b8bd; --amber: #ffa40a; --amber-dk: #d98a00;
+    --panel: #1d1e20; --panel2: #26272a; --line: #3a3b3f; --fg: #eeece8; --dim: #a19d95;
+    --paper: #fafaf6; --grid1: #e6eef3; --grid5: #c6dae7; --red: #e5483e; --lamp: #59e36e;
+    --lcd: #b7c29f; --lcd-ink: #1f2618; --live: #4fc3f7;
+    --cond: "Avenir Next Condensed", "Arial Narrow", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; grid-template-columns: 1fr 370px; color: var(--fg); overflow: hidden;
+         font: 14px/1.4 -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+         background: radial-gradient(circle at 13px 13px, var(--hole) 0 3.4px, var(--hole-rim) 3.9px, transparent 4.8px) 0 0 / 26px 26px,
+                     linear-gradient(180deg, #98754e, #86643f); }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; background: none; padding: 0; cursor: pointer; }
+  .label { font: 600 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+  .card { background: var(--panel); border-radius: 6px; box-shadow: inset 0 1px 0 #ffffff12, 0 8px 20px #0005; }
+
+  #stage { position: relative; margin: 12px 0 12px 12px; border-radius: 8px; overflow: hidden; background: #111214;
+           box-shadow: 0 8px 24px #0006; }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+  canvas.pan { cursor: grabbing; }
+  .toolbar { position: absolute; left: 12px; top: 12px; display: flex; gap: 4px; padding: 4px; border-radius: 8px;
+             background: #1d1e20ee; box-shadow: 0 4px 14px #0007; }
+  .tool { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border-radius: 5px; color: var(--dim); font-weight: 600; }
+  .tool kbd { font: 600 10px var(--mono); padding: 2px 5px; border-radius: 3px; background: #34353a; color: #bbb; }
+  .tool:hover { color: var(--fg); }
+  .tool.on { background: var(--amber); color: #241500; } .tool.on kbd { background: #0002; color: #241500; }
+  .hud { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 8px; align-items: center; }
+  .lcd { display: inline-flex; gap: 10px; padding: 6px 9px; border-radius: 3px; font: 600 12px/1 var(--mono); letter-spacing: .05em;
+         color: var(--lcd-ink); background: var(--lcd); box-shadow: inset 0 0 0 2px #0e0f10, inset 0 3px 4px #0003; }
+  .hint { padding: 7px 10px; border-radius: 5px; background: #1d1e20ee; color: #cfcbc3; }
+  .zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
+  .zoom button { width: 34px; height: 34px; border-radius: 5px; background: #1d1e20ee; font-weight: 700; }
+
+  aside { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; }
+  .plate { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 12px 18px; border-radius: 6px; color: #3a3e43;
+           box-shadow: 0 6px 16px #0004, inset 0 1px 0 #fff;
+           background: repeating-linear-gradient(90deg, #ffffff0d 0 1px, transparent 1px 3px), linear-gradient(180deg, var(--steel-hi), var(--steel-lo)); }
+  .plate img { width: 30px; height: 30px; border-radius: 7px; }
+  .plate b { display: block; font: 800 20px/1 var(--cond); letter-spacing: .06em; }
+  .plate small { display: block; margin-top: 3px; font: 600 9px/1 var(--mono); letter-spacing: .14em; color: #61666c; }
+  .plate::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 4px; height: 9px; opacity: .7;
+    background: repeating-linear-gradient(90deg, #3a3e43 0 1px, transparent 1px 40px) 0 0 / 100% 100%,
+                repeating-linear-gradient(90deg, #3a3e43 0 1px, transparent 1px 8px) 0 5px / 100% 4px no-repeat; }
+
+  .wo { color: var(--ink); border-radius: 5px; overflow: hidden; box-shadow: 0 8px 20px #0005;
+        background: linear-gradient(var(--grid5) 1px, transparent 1px) 0 0 / 25px 25px, linear-gradient(90deg, var(--grid5) 1px, transparent 1px) 0 0 / 25px 25px,
+                    linear-gradient(var(--grid1) 1px, transparent 1px) 0 0 / 5px 5px, linear-gradient(90deg, var(--grid1) 1px, transparent 1px) 0 0 / 5px 5px, var(--paper); }
+  .wo .tb { display: flex; border-bottom: 1.5px solid var(--ink); background: var(--paper); }
+  .wo .tb div { padding: 6px 9px 5px; border-right: 1.5px solid var(--ink); }
+  .wo .tb div:last-child { border-right: 0; flex: 1; text-align: right; }
+  .wo .tb small { display: block; font: 600 8.5px/1 var(--mono); letter-spacing: .12em; color: #5d6670; margin-bottom: 3px; }
+  .wo .tb b { font: 700 12.5px/1 var(--mono); }
+  .todo { list-style: none; margin: 0; padding: 6px; }
+  .todo li { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 4px; cursor: pointer;
+             font-weight: 650; text-shadow: 0 0 3px var(--paper), 0 0 5px var(--paper); }
+  .todo li:hover { background: #17181a0d; }
+  .todo li.active { background: #ffa40a40; box-shadow: inset 0 0 0 1.5px var(--amber-dk); }
+  .todo li i { flex: 0 0 16px; height: 16px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--ink); display: grid; place-items: center;
+               font: 700 11px var(--mono); font-style: normal; }
+  .todo li.got i { background: var(--ink); color: var(--paper); }
+  .todo li span { flex: 1; }
+  .todo li em { font: 700 12px var(--mono); font-style: normal; }
+  .wo .empty { padding: 12px; color: #3b4148; text-shadow: 0 0 3px var(--paper); }
+
+  .sect { padding: 12px; }
+  .sect h3 { margin: 0 0 10px; display: flex; justify-content: space-between; color: var(--dim); }
+  .height { display: flex; align-items: center; gap: 8px; }
+  .height input { width: 76px; height: 32px; padding: 0 8px; border-radius: 4px; border: 0; background: var(--panel2);
+                  box-shadow: inset 0 0 0 1px var(--line); font: 600 13px var(--mono); }
+  .height p { margin: 0; color: var(--dim); font-size: 12.5px; }
+  .items { display: flex; flex-direction: column; gap: 6px; }
+  .item { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; padding: 8px; border-radius: 5px; background: var(--panel2);
+          box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+  .item.sel { box-shadow: inset 0 0 0 1.5px var(--amber); }
+  .item input.name { min-width: 0; border: 0; background: none; outline: 0; font-weight: 650; font-size: 14px; padding: 2px 0; }
+  .item .lcd { justify-self: end; }
+  .item .meta { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 12px; }
+  .item .meta input { width: 52px; height: 24px; padding: 0 5px; border: 0; border-radius: 3px; background: #1a1b1d; font: 600 12px var(--mono); }
+  .item .meta button { margin-left: auto; color: #8b877f; } .item .meta button:hover { color: var(--red); }
+  .none { color: #77746d; padding: 4px 2px; }
+
+  .send { display: flex; align-items: center; justify-content: center; gap: 8px; height: 50px; border-radius: 6px; width: 100%;
+          background: var(--amber); color: #241500; font-size: 16px; font-weight: 700; box-shadow: 0 8px 20px #0005; }
+  .send:hover { background: var(--amber-dk); }
+  .send.sent { background: var(--lamp); color: #052b0e; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 20px); opacity: 0; transition: .2s; z-index: 9;
+           padding: 10px 14px; border-radius: 6px; background: var(--red); color: #fff; font-weight: 600; pointer-events: none; }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+  #fatal { display: none; position: fixed; inset: 0; place-items: center; z-index: 10; background: #000a; }
+  #fatal div { max-width: 460px; padding: 22px; }
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="cv"></canvas>
+  <div class="toolbar" id="tools">
+    <button class="tool on" data-tool="distance">Distance <kbd>D</kbd></button>
+    <button class="tool" data-tool="circle">Diameter <kbd>C</kbd></button>
+    <button class="tool" data-tool="outline">Outline <kbd>O</kbd></button>
+    <button class="tool" data-tool="angle">Angle <kbd>A</kbd></button>
+  </div>
+  <div class="hud"><span class="lcd" id="cursor">X ---.-- Y ---.--</span><span class="hint" id="hint"></span></div>
+  <div class="zoom"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button><button id="zfit" title="Fit">⤢</button></div>
+</main>
+
+<aside>
+  <header class="plate"><img src="/static/icon.png" alt="">
+    <div><b>SHOPCAM</b><small>PHOTO GAUGE · MEASURE</small></div></header>
+
+  <div class="wo">
+    <div class="tb"><div><small>WORK ORDER</small><b id="woNo">—</b></div><div><small>FROM</small><b>CLAUDE</b></div>
+      <div><small>MAT</small><b id="matInfo">—</b></div></div>
+    <ul class="todo" id="todo"></ul>
+  </div>
+
+  <div class="card sect">
+    <h3 class="label">Height above mat</h3>
+    <div class="height"><input id="height" type="number" step="0.1" min="0" value="0"><span class="label">mm</span>
+      <p>For edges that sit up off the paper, e.g. the top of a 10 mm block. Corrects the parallax.</p></div>
+  </div>
+
+  <div class="card sect" style="flex:1">
+    <h3 class="label"><span>Measurements</span><span id="count"></span></h3>
+    <div class="items" id="items"></div>
+  </div>
+
+  <button class="send" id="send">Send to Claude
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+</aside>
+<div id="toast"></div>
+<div id="fatal"><div class="card" id="fatalMsg"></div></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let SNAP = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
+let PPM = 20, calib = null, ms = { todo: [], items: [], done: false };
+let tool = "distance", clicks = [], hover = null, sel = null, activeTodo = 0, busy = false;
+const img = new Image();
+const cv = $("cv"), ctx = cv.getContext("2d");
+let view = { s: 1, x: 0, y: 0 }; // screen = imagePx * s + (x, y)
+const HINT = {
+  distance: ["Click one edge", "Click the opposite edge. Ends snap to the nearest edge."],
+  circle: ["Click the middle of the hole or boss", "Click anywhere on its rim"],
+  outline: ["Click inside the part to trace its outline"],
+  angle: ["Click a point on the first line", "Click the corner", "Click a point on the second line"],
+};
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 3000); }
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const f2 = (v) => (+v).toFixed(2);
+
+// ---- data -------------------------------------------------------------------
+
+async function load() {
+  const r = await fetch(`/api/snaps/${SNAP}/measure`);
+  if (!r.ok) {
+    $("fatalMsg").innerHTML = `<b>Can't measure this photo.</b><p>${esc((await r.json()).detail || r.status)}</p>` +
+      `<p style="color:var(--dim)">Lay the part on the printed shopcam mat with the markers around it in view, and shoot from above.</p>`;
+    $("fatal").style.display = "grid"; return;
+  }
+  const j = await r.json();
+  SNAP = j.snap.id; calib = j.calib; ms = j.measurements; PPM = calib.px_per_mm;
+  $("woNo").textContent = "#" + SNAP.slice(-4).toUpperCase();
+  $("matInfo").textContent = `±${f2(calib.rms_mm)} MM`;
+  $("matInfo").title = `${calib.markers} markers · camera ${Math.round(calib.camera.height_mm)} mm up · tilt ${calib.camera.tilt_deg}°`;
+  img.onload = () => { fit(); draw(); };
+  img.src = `/snaps/${SNAP}/flat.jpg`;
+  nextTodo(); renderSide();
+  if (calib.camera.tilt_deg > 20) toast(`Shot at ${calib.camera.tilt_deg}° off straight-down. Heights above the mat will be less accurate.`);
+}
+
+let saveT = 0;
+function save(done = false) {
+  clearTimeout(saveT);
+  return new Promise((resolve) => {
+    saveT = setTimeout(async () => {
+      const r = await fetch(`/api/snaps/${SNAP}/measurements`, { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ todo: ms.todo, items: ms.items, done }) });
+      if (r.ok) { const j = await r.json(); ms.items = j.items; ms.done = j.done; renderSide(); draw(); }
+      else toast("Couldn't save: " + r.status);
+      resolve(r.ok);
+    }, done ? 0 : 150);
+  });
+}
+
+const todoName = (t) => (typeof t === "string" ? t : t.name);
+function nextTodo() {
+  const have = new Set(ms.items.map((m) => m.name));
+  const i = ms.todo.findIndex((t) => !have.has(todoName(t)));
+  activeTodo = i;
+}
+
+function newName(kind) {
+  if (activeTodo >= 0 && ms.todo[activeTodo]) return todoName(ms.todo[activeTodo]);
+  const pre = { distance: "length", circle: "hole", outline: "outline", angle: "angle" }[kind];
+  let n = 1; while (ms.items.some((m) => m.name === `${pre}_${n}`)) n++;
+  return `${pre}_${n}`;
+}
+
+function fmt(m) {
+  const v = m.value || {};
+  if (v.error) return "ERR";
+  if (m.kind === "distance") return `${f2(v.mm)} mm`;
+  if (m.kind === "circle") return `⌀ ${f2(v.diameter_mm)} mm`;
+  if (m.kind === "outline") return `${f2(v.min_rect_mm[0])} × ${f2(v.min_rect_mm[1])}`;
+  if (m.kind === "angle") return `${(+v.deg).toFixed(1)}°`;
+  return "";
+}
+
+// ---- sidebar ------------------------------------------------------------------
+
+function renderSide() {
+  const byName = Object.fromEntries(ms.items.map((m) => [m.name, m]));
+  $("todo").innerHTML = ms.todo.length ? ms.todo.map((t, i) => {
+    const n = todoName(t), m = byName[n];
+    return `<li data-i="${i}" class="${m ? "got" : ""} ${i === activeTodo ? "active" : ""}"><i>${m ? "✓" : ""}</i><span>${esc(n)}</span>${m ? `<em>${esc(fmt(m))}</em>` : ""}</li>`;
+  }).join("") : `<div class="empty">Nothing requested. Measure whatever you like; Claude gets all of it.</div>`;
+  $("count").textContent = ms.items.length || "";
+  $("items").innerHTML = ms.items.length ? ms.items.map((m) => `
+    <div class="item ${m.id === sel ? "sel" : ""}" data-id="${m.id}">
+      <input class="name" value="${esc(m.name)}" data-f="name" spellcheck="false">
+      <span class="lcd">${esc(fmt(m))}</span>
+      <div class="meta"><span class="label">${m.kind}</span>${m.kind !== "angle" ? `· h <input type="number" step="0.1" min="0" value="${m.height || 0}" data-f="height"> mm` : ""}
+        ${m.kind === "distance" && m.snapped && !m.snapped.every(Boolean) ? `<span title="An end didn't find a clear edge, so it's where you clicked">· unsnapped end</span>` : ""}
+        <button data-del="${m.id}" title="Delete">Delete</button></div>
+    </div>`).join("") : `<div class="none">Nothing yet. Pick a tool and click on the photo.</div>`;
+  $("send").classList.toggle("sent", ms.done);
+  $("send").firstChild.textContent = ms.done ? "Sent to Claude ✓ " : "Send to Claude ";
+  $("hint").textContent = HINT[tool][clicks.length] || "";
+}
+
+$("todo").onclick = (e) => { const li = e.target.closest("li"); if (!li) return; activeTodo = +li.dataset.i; renderSide(); };
+$("items").addEventListener("click", (e) => {
+  const del = e.target.dataset.del;
+  if (del) { ms.items = ms.items.filter((m) => m.id !== del); if (sel === del) sel = null; nextTodo(); ms.done = false; renderSide(); draw(); save(); return; }
+  const it = e.target.closest(".item"); if (it && e.target.tagName !== "INPUT") { sel = it.dataset.id; renderSide(); draw(); }
+});
+$("items").addEventListener("change", (e) => {
+  const it = e.target.closest(".item"), m = ms.items.find((x) => x.id === it.dataset.id), f = e.target.dataset.f;
+  if (!m || !f) return;
+  m[f] = f === "height" ? Math.max(0, +e.target.value || 0) : e.target.value.trim() || m.name;
+  ms.done = false; nextTodo(); save();
+});
+$("send").onclick = () => save(true);
+
+// ---- canvas -------------------------------------------------------------------
+
+function resize() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = r.width * d; cv.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0); draw();
+}
+function fit() {
+  const r = cv.getBoundingClientRect();
+  const s = Math.min((r.width - 40) / img.width, (r.height - 100) / img.height);
+  view = { s, x: (r.width - img.width * s) / 2, y: (r.height - img.height * s) / 2 + 20 };
+}
+const toScr = (mm) => [mm[0] * PPM * view.s + view.x, mm[1] * PPM * view.s + view.y];
+const toMM = (sx, sy) => [(sx - view.x) / view.s / PPM, (sy - view.y) / view.s / PPM];
+function zoomAt(f, sx, sy) {
+  const s = Math.min(Math.max(view.s * f, 0.05), 8);
+  view.x = sx - (sx - view.x) * (s / view.s); view.y = sy - (sy - view.y) * (s / view.s); view.s = s; draw();
+}
+
+function label(text, x, y, color = "#ffa40a") {
+  ctx.font = "600 12px ui-monospace, SF Mono, Menlo, monospace";
+  const w = ctx.measureText(text).width + 10;
+  ctx.fillStyle = "#17181aee"; ctx.fillRect(x - w / 2, y - 10, w, 20);
+  ctx.fillStyle = color; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y + 0.5);
+}
+function tick(a, b, len) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L * len, ny = dx / L * len;
+  ctx.beginPath(); ctx.moveTo(a[0] - nx, a[1] - ny); ctx.lineTo(a[0] + nx, a[1] + ny); ctx.stroke();
+}
+
+function drawItem(m, color, lw) {
+  ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.fillStyle = color;
+  if (m.kind === "distance") {
+    const a = toScr(m.p1), b = toScr(m.p2);
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); tick(a, b, 7); tick(b, a, 7);
+    label(`${m.name} ${fmt(m)}`, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 16, color);
+  } else if (m.kind === "circle") {
+    const c = toScr(m.center), r = m.diameter / 2 * PPM * view.s;
+    ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, 2 * Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(c[0] - 5, c[1]); ctx.lineTo(c[0] + 5, c[1]); ctx.moveTo(c[0], c[1] - 5); ctx.lineTo(c[0], c[1] + 5); ctx.stroke();
+    label(`${m.name} ${fmt(m)}`, c[0], c[1] - r - 14, color);
+  } else if (m.kind === "outline") {
+    for (const poly of [m.points, ...(m.holes || [])]) {
+      ctx.beginPath(); poly.forEach((p, i) => { const s = toScr(p); i ? ctx.lineTo(...s) : ctx.moveTo(...s); }); ctx.closePath(); ctx.stroke();
+    }
+    const xs = m.points.map((p) => p[0]), ys = m.points.map((p) => p[1]);
+    label(`${m.name} ${fmt(m)}`, ...toScr([(Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...ys)]).map((v, i) => v - (i ? 14 : 0)), color);
+  } else if (m.kind === "angle") {
+    const a = toScr(m.p1), o = toScr(m.vertex), b = toScr(m.p2);
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...o); ctx.lineTo(...b); ctx.stroke();
+    label(`${m.name} ${fmt(m)}`, o[0], o[1] - 18, color);
+  }
+}
+
+function draw() {
+  const r = cv.getBoundingClientRect();
+  ctx.clearRect(0, 0, r.width, r.height);
+  if (!img.complete || !img.width) return;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, view.x, view.y, img.width * view.s, img.height * view.s);
+  if (calib) { // dim everything outside the white field
+    const [x0, y0, x1, y1] = calib.field_mm, a = toScr([x0, y0]), b = toScr([x1, y1]);
+    ctx.strokeStyle = "#4fc3f755"; ctx.setLineDash([6, 6]); ctx.lineWidth = 1; ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.setLineDash([]);
+  }
+  for (const m of ms.items) drawItem(m, m.id === sel ? "#ffffff" : "#ffa40a", m.id === sel ? 2.5 : 2);
+  // in progress
+  if (clicks.length && hover) {
+    ctx.strokeStyle = "#4fc3f7"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+    const pts = [...clicks, hover].map(toScr);
+    if (tool === "circle") {
+      const r = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
+      ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], r, 0, 2 * Math.PI); ctx.stroke();
+      label(`⌀ ${f2(2 * Math.hypot(hover[0] - clicks[0][0], hover[1] - clicks[0][1]))}`, pts[0][0], pts[0][1] - r - 14, "#4fc3f7");
+    } else {
+      ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.stroke();
+      if (tool === "distance") label(f2(Math.hypot(hover[0] - clicks[0][0], hover[1] - clicks[0][1])), (pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2 - 16, "#4fc3f7");
+    }
+    ctx.setLineDash([]);
+  }
+  for (const c of clicks) { const s = toScr(c); ctx.fillStyle = "#4fc3f7"; ctx.beginPath(); ctx.arc(s[0], s[1], 3.5, 0, 2 * Math.PI); ctx.fill(); }
+}
+
+// ---- interaction --------------------------------------------------------------
+
+const NEED = { distance: 2, circle: 2, outline: 1, angle: 3 };
+async function click(mm) {
+  if (busy) return;
+  clicks.push(mm);
+  if (clicks.length < NEED[tool]) { renderSide(); draw(); return; }
+  const points = clicks; clicks = []; busy = true; $("hint").textContent = "Fitting…";
+  try {
+    const r = await fetch(`/api/snaps/${SNAP}/fit`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: tool, points }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.status);
+    const name = newName(tool);
+    const old = ms.items.findIndex((m) => m.name === name);
+    const m = { id: Math.random().toString(36).slice(2, 9), name, height: +$("height").value || 0, ...j };
+    if (tool === "angle") delete m.height;
+    if (old >= 0) ms.items[old] = m; else ms.items.push(m);
+    sel = m.id; ms.done = false; nextTodo(); await save();
+  } catch (e) { toast(e.message); }
+  busy = false; renderSide(); draw();
+}
+
+let down = null;
+cv.addEventListener("pointerdown", (e) => { down = { x: e.offsetX, y: e.offsetY, vx: view.x, vy: view.y, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", (e) => {
+  hover = toMM(e.offsetX, e.offsetY);
+  $("cursor").textContent = `X ${hover[0].toFixed(2).padStart(6)} Y ${hover[1].toFixed(2).padStart(6)}`;
+  if (down) {
+    const dx = e.offsetX - down.x, dy = e.offsetY - down.y;
+    if (down.moved || Math.hypot(dx, dy) > 4) { down.moved = true; cv.classList.add("pan"); view.x = down.vx + dx; view.y = down.vy + dy; }
+  }
+  draw();
+});
+cv.addEventListener("pointerup", (e) => {
+  if (down && !down.moved) click(toMM(e.offsetX, e.offsetY));
+  down = null; cv.classList.remove("pan");
+});
+cv.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.offsetX, e.offsetY); }, { passive: false });
+$("zin").onclick = () => { const r = cv.getBoundingClientRect(); zoomAt(1.5, r.width / 2, r.height / 2); };
+$("zout").onclick = () => { const r = cv.getBoundingClientRect(); zoomAt(1 / 1.5, r.width / 2, r.height / 2); };
+$("zfit").onclick = () => { fit(); draw(); };
+
+function setTool(t) {
+  tool = t; clicks = [];
+  document.querySelectorAll(".tool").forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
+  renderSide(); draw();
+}
+$("tools").onclick = (e) => { const b = e.target.closest(".tool"); if (b) setTool(b.dataset.tool); };
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase();
+  if (k === "d") setTool("distance"); else if (k === "c") setTool("circle"); else if (k === "o") setTool("outline"); else if (k === "a") setTool("angle");
+  else if (k === "escape") { clicks = []; renderSide(); draw(); }
+  else if ((k === "backspace" || k === "delete") && sel) { ms.items = ms.items.filter((m) => m.id !== sel); sel = null; nextTodo(); ms.done = false; renderSide(); draw(); save(); }
+  else if (k === "f") { fit(); draw(); }
+});
+
+new ResizeObserver(resize).observe(cv);
+load();
+</script>
+</body>
+</html>

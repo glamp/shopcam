@@ -4,6 +4,9 @@
         upload.<ext>   bytes exactly as the phone sent them
         image.jpg      upright (EXIF orientation applied), RGB, what Claude sees
         meta.json      written last; a folder without it is ignored
+        calib.json     if the photo shows the measuring mat (see mat.py)
+        flat.jpg       ... the true-scale top view, 20 px per mm
+        measurements.json  marked-up dimensions, and what Claude asked for
 
 A snap is "pending" from upload until the phone sends its note (or skips it).
 The photo uploads the moment it's taken, while the user is still dictating, so
@@ -73,8 +76,68 @@ class Store:
             "width": img.width,
             "height": img.height,
         }
+        meta["mat"] = self._calibrate(d, img, data)
         self._write_meta(d, meta)
         return meta
+
+    def _calibrate(self, d: Path, img: Image.Image, data: bytes | None = None) -> dict | None:
+        """If the photo shows the mat: write calib.json + flat.jpg; return a summary."""
+        try:
+            import cv2
+            import numpy as np
+
+            from . import mat
+        except ImportError:
+            return None
+        try:
+            bgr = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
+            focal = mat.focal_35mm(io.BytesIO(data) if data else next(d.glob("upload.*"), None))
+            cal = mat.calibrate(bgr, focal, float(self.config().get("mat_scale", 1.0)))
+        except Exception:
+            return None
+        for f in ("calib.json", "flat.jpg"):
+            (d / f).unlink(missing_ok=True)
+        if cal is None:
+            return None
+        cv2.imwrite(str(d / "flat.jpg"), mat.flatten(bgr, cal), [cv2.IMWRITE_JPEG_QUALITY, 93])
+        cj = cal.to_json()
+        (d / "calib.json").write_text(json.dumps(cj, indent=2))
+        return {"markers": cj["markers"], "rms_mm": cj["rms_mm"], "tilt_deg": cj["camera"]["tilt_deg"],
+                "camera_height_mm": cj["camera"]["height_mm"]}
+
+    def recalibrate(self, snap_id: str) -> dict:
+        """Run the mat detection again (e.g. after `shopcam mat-scale`)."""
+        meta = self.get(snap_id)
+        d = self.snaps_dir / meta["id"]
+        with Image.open(d / "image.jpg") as im:
+            meta["mat"] = self._calibrate(d, im.convert("RGB"))
+        self._write_meta(d, meta)
+        return meta
+
+    # ---- measurements -----------------------------------------------------
+
+    def calib(self, snap_id: str) -> dict | None:
+        f = self.snaps_dir / self.get(snap_id)["id"] / "calib.json"
+        return json.loads(f.read_text()) if f.is_file() else None
+
+    def flat_path(self, snap_id: str) -> Path:
+        return self.snaps_dir / self.get(snap_id)["id"] / "flat.jpg"
+
+    def measurements(self, snap_id: str) -> dict:
+        f = self.snaps_dir / self.get(snap_id)["id"] / "measurements.json"
+        try:
+            return json.loads(f.read_text())
+        except FileNotFoundError:
+            return {"todo": [], "items": [], "done": False}
+
+    def save_measurements(self, snap_id: str, data: dict) -> dict:
+        d = self.snaps_dir / self.get(snap_id)["id"]
+        data = {"todo": data.get("todo", []), "items": data.get("items", []),
+                "done": bool(data.get("done")), "updated": time.time()}
+        tmp = d / "measurements.json.tmp"
+        tmp.write_text(json.dumps(data, indent=2))
+        tmp.replace(d / "measurements.json")
+        return data
 
     def update(self, snap_id: str, note: str | None = None,
                pending: bool | None = None) -> dict:

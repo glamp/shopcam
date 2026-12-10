@@ -21,6 +21,10 @@ Need the user to show you something → request_photo("what to shoot"): it
 pushes a notification to their phone and returns the photo once taken.
 Need detail (a gap, a thread, a label) → get_image_crop on that region.
 Notes come from iOS dictation, so expect speech-to-text slips.
+Need real dimensions (mm) → request_measurements(items=[...]): the part goes
+on the printed shopcam mat, the user marks it up on their Mac, and you get
+named values back (0.05 mm/px; edges snap). id="new" asks for the photo too.
+Outlines for build123d/OpenSCAD → get_outline.
 """
 
 mcp = MCPServer("shopcam", instructions=INSTRUCTIONS)
@@ -61,8 +65,19 @@ def _describe(meta: dict) -> str:
     status = " [note still being dictated]" if meta.get("pending") else ""
     asked = f"\nyou asked for: {meta['request']}" if meta.get("request") else ""
     batch = f"\nbatch: {meta['batch']}" if meta.get("batch") else ""
+    mat = ""
+    if meta.get("mat"):
+        mm = meta["mat"]
+        mat = (f"\non the measuring mat: yes (±{mm['rms_mm']:.2f} mm fit, tilt {mm['tilt_deg']}°), "
+               "measurable with request_measurements")
+        try:
+            got = store().measurements(meta["id"])["items"]
+            if got:
+                mat += f"; {len(got)} measurement(s): " + ", ".join(m["name"] for m in got)
+        except SnapNotFound:
+            pass
     return (f"snap {meta['id']} taken {meta['created']}, "
-            f"{meta['width']}x{meta['height']} px{status}{batch}{asked}\nnote: {note}")
+            f"{meta['width']}x{meta['height']} px{status}{batch}{asked}{mat}\nnote: {note}")
 
 
 def _snap_content(meta: dict, max_px: int = CLAUDE_MAX_PX) -> list:
@@ -238,6 +253,174 @@ async def request_photo(what: str = "", timeout_s: int = 300) -> list:
         out.insert(0, f"(No phone notification: {problem}. The request still "
                       "shows on the capture page.)")
     return out
+
+
+# ---- measure mode ---------------------------------------------------------------
+
+_ui_base: str | None = None
+
+
+def ui_base() -> str:
+    """Start the local measuring page (in this process) on first use."""
+    global _ui_base
+    if _ui_base:
+        return _ui_base
+    import socket
+    import threading
+
+    import uvicorn
+
+    from .server import create_app
+
+    port = None
+    for p in range(8770, 8800):
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", p))
+                port = p
+                break
+            except OSError:
+                continue
+    if port is None:
+        raise RuntimeError("no free port for the measuring page")
+    server = uvicorn.Server(uvicorn.Config(create_app(store()), host="127.0.0.1", port=port,
+                                           log_level="warning", access_log=False))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    _ui_base = f"http://127.0.0.1:{port}"
+    return _ui_base
+
+
+def _summary(snap_id: str) -> str:
+    from .server import with_values
+    c = store().calib(snap_id)
+    ms = store().measurements(snap_id)
+    items = with_values(ms["items"], c)
+    cam = c["camera"]
+    lines = [f"measurements for snap {snap_id} (mat fit ±{c['rms_mm']:.2f} mm, camera "
+             f"{cam['height_mm']:.0f} mm above the mat, tilt {cam['tilt_deg']}°; "
+             "mat coords: mm, x right, y down):"]
+    for m in items:
+        v, h = m["value"], m.get("height") or 0
+        at = f", {h} mm above the mat" if h else ""
+        if "error" in v:
+            lines.append(f"  {m['name']}: error {v['error']}")
+        elif m["kind"] == "distance":
+            snapped = "" if all(m.get("snapped", [True])) else " (an end didn't snap to an edge)"
+            lines.append(f"  {m['name']}: {v['mm']:.2f} mm (distance{at}){snapped}")
+        elif m["kind"] == "circle":
+            cx, cy = v["center_mm"]
+            lines.append(f"  {m['name']}: ⌀ {v['diameter_mm']:.2f} mm at ({cx:.2f}, {cy:.2f}) "
+                         f"(circle fit rms {m.get('rms', 0):.3f} mm{at})")
+        elif m["kind"] == "outline":
+            w, hh = v["min_rect_mm"]
+            lines.append(f"  {m['name']}: outline {w:.2f} × {hh:.2f} mm (min. rectangle), "
+                         f"{v['points']} points, {v['holes']} hole(s){at}; get_outline for the polygon")
+        elif m["kind"] == "angle":
+            lines.append(f"  {m['name']}: {v['deg']:.1f}°")
+    missing = [t if isinstance(t, str) else t["name"] for t in ms["todo"]]
+    missing = [n for n in missing if n not in {m["name"] for m in items}]
+    if missing:
+        lines.append("  not measured: " + ", ".join(missing))
+    if not items:
+        lines.append("  (none)")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def request_measurements(id: str = "latest", items: list[str] | None = None,
+                               timeout_s: int = 900) -> list:
+    """Have the user measure a part photographed on the shopcam mat.
+
+    Opens the measuring page on their Mac with `items` as a checklist (short
+    snake_case names, e.g. ["foot_length", "foot_width", "pin_hole"]); they
+    click edges, holes and outlines, then Send. Returns the values in mm.
+
+    id: a snap id, "latest", or "new" to first ask their phone for a photo of
+    the part on the mat.
+    """
+    if id == "new":
+        got = await request_photo("Part flat in the white area of the mat, phone straight above, "
+                                  "all the markers in frame", timeout_s=min(timeout_s, 600))
+        if not any(isinstance(x, Image) for x in got):
+            return got
+        id = "latest"
+    await asyncio.to_thread(sync)
+    try:
+        meta = store().get(id)
+    except SnapNotFound:
+        return [f"No snap {id!r}."]
+    if not store().calib(meta["id"]):
+        return [f"Snap {meta['id']} doesn't show the measuring mat (or too little of it), so it "
+                "can't be measured. Ask for a new photo with request_measurements(id=\"new\"): "
+                "part on the printed mat, shot from straight above, markers visible. "
+                "The mat PDF is at https://shopcam.dev."]
+    snap_id = meta["id"]
+    ms = store().measurements(snap_id)
+    names = [t if isinstance(t, str) else t["name"] for t in ms["todo"]]
+    for n in items or []:
+        if n not in names:
+            names.append(n)
+    store().save_measurements(snap_id, {"todo": [{"name": n} for n in names], "items": ms["items"], "done": False})
+    url = f"{ui_base()}/measure/{snap_id}"
+    try:
+        subprocess.run(["open", url], check=True, capture_output=True, timeout=10)
+    except Exception:
+        pass
+    deadline = time.monotonic() + max(5, min(timeout_s, 3600))
+    while time.monotonic() < deadline:
+        if store().measurements(snap_id).get("done"):
+            return [_summary(snap_id)]
+        await asyncio.sleep(1.0)
+    return [f"Not sent within {timeout_s}s. The page is still open at {url}; "
+            "what's been measured so far:\n" + _summary(snap_id)]
+
+
+@mcp.tool()
+def get_measurements(id: str = "latest") -> list:
+    """The measurements saved for a mat photo (values in mm)."""
+    sync()
+    try:
+        meta = store().get(id)
+    except SnapNotFound:
+        return [f"No snap {id!r}."]
+    if not store().calib(meta["id"]):
+        return [f"Snap {meta['id']} isn't a measuring-mat photo."]
+    return [_summary(meta["id"])]
+
+
+@mcp.tool()
+def get_outline(id: str, name: str) -> str:
+    """An outline measurement as a polygon in mm, ready for build123d/OpenSCAD.
+
+    Returned with y up and the origin at the outline's bottom-left (bounding
+    box), so it can go straight into Polyline/polygon. Holes included.
+    """
+    import json
+
+    import numpy as np
+
+    from .mat import lift
+    try:
+        meta = store().get(id)
+    except SnapNotFound:
+        return f"No snap {id!r}."
+    c = store().calib(meta["id"])
+    m = next((x for x in store().measurements(meta["id"])["items"] if x["name"] == name), None)
+    if not c or not m or m["kind"] != "outline":
+        return f"No outline named {name!r} on snap {meta['id']}."
+    h = m.get("height") or 0
+    outer = np.array([lift(p, h, c["camera"]) for p in m["points"]])
+    holes = [np.array([lift(p, h, c["camera"]) for p in hole]) for hole in m.get("holes", [])]
+    x0, y1 = outer[:, 0].min(), outer[:, 1].max()
+    flip = lambda a: np.c_[a[:, 0] - x0, y1 - a[:, 1]].round(3).tolist()  # noqa: E731
+    out = {"name": name, "units": "mm", "origin": "bottom-left of bounding box, y up",
+           "outer": flip(outer), "holes": [flip(hh) for hh in holes],
+           "size": [round(float(np.ptp(outer[:, 0])), 3), round(float(np.ptp(outer[:, 1])), 3)]}
+    return json.dumps(out)
 
 
 def run() -> None:

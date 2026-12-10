@@ -1,0 +1,132 @@
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).parent))
+import synth  # noqa: E402
+
+from shopcam import mat, mcp_server  # noqa: E402
+from shopcam.server import create_app  # noqa: E402
+from shopcam.store import Store  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def photo_jpg():
+    ok, buf = cv2.imencode(".jpg", synth.photo(), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return buf.tobytes()
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    s = Store(tmp_path)
+    monkeypatch.setattr(mcp_server, "_store", s)
+    return s
+
+
+def test_mat_geometry_and_pdf(tmp_path):
+    c = mat.marker_corners()
+    assert len(c) == 38 and len({tuple(v[0]) for v in c.values()}) == 38
+    for paper in mat.PAPERS:
+        p = mat.save_pdf(tmp_path / f"{paper}.pdf", paper, dpi=300)
+        assert p.read_bytes().startswith(b"%PDF")
+
+
+def test_mat_photo_is_calibrated_on_upload(store, photo_jpg):
+    meta = store.add(photo_jpg, "mat.jpg", pending=False)
+    assert meta["mat"]["markers"] >= 30 and meta["mat"]["rms_mm"] < 0.1
+    flat = cv2.imread(str(store.flat_path(meta["id"])))
+    assert flat.shape[:2] == (round(mat.FRAME_H * 20), round(mat.FRAME_W * 20))
+
+
+def test_plain_photo_is_not_calibrated(store):
+    img = np.full((600, 800, 3), 200, np.uint8)
+    ok, buf = cv2.imencode(".jpg", img)
+    meta = store.add(buf.tobytes(), "x.jpg")
+    assert meta["mat"] is None and store.calib(meta["id"]) is None
+
+
+def test_measure_api_and_values(store, photo_jpg):
+    meta = store.add(photo_jpg, "mat.jpg", pending=False)
+    sid = meta["id"]
+    c = TestClient(create_app(store))
+    x, y, w, h = synth.PLATE
+    cx, cy, r = synth.HOLE
+    # sloppy clicks, ~1 mm off the edges
+    d = c.post(f"/api/snaps/{sid}/fit", json={"kind": "distance", "points": [[x + .8, y + 5], [x + w - 1.1, y + 5]]}).json()
+    circ = c.post(f"/api/snaps/{sid}/fit", json={"kind": "circle", "points": [[cx + .6, cy - .5], [cx + r + 1, cy]]}).json()
+    out = c.post(f"/api/snaps/{sid}/fit", json={"kind": "outline", "points": [[x + 4, y + 4]]}).json()
+    items = [{"id": "1", "name": "plate_width", "height": 0, **d},
+             {"id": "2", "name": "hole", "height": 0, **circ},
+             {"id": "3", "name": "plate", "height": 0, **out}]
+    saved = c.put(f"/api/snaps/{sid}/measurements", json={"todo": [{"name": "plate_width"}], "items": items, "done": True}).json()
+    v = {m["name"]: m["value"] for m in saved["items"]}
+    assert abs(v["plate_width"]["mm"] - w) < 0.1
+    assert abs(v["hole"]["diameter_mm"] - 2 * r) < 0.1
+    assert abs(v["plate"]["min_rect_mm"][0] - w) < 0.15 and abs(v["plate"]["min_rect_mm"][1] - h) < 0.15
+    assert v["plate"]["holes"] == 1
+
+    # height above the mat shrinks it toward the camera
+    items[0]["height"] = 10
+    lifted = c.put(f"/api/snaps/{sid}/measurements", json={"items": items}).json()["items"][0]["value"]["mm"]
+    D = store.calib(sid)["camera"]["height_mm"]
+    assert lifted == pytest.approx(v["plate_width"]["mm"] * (D - 10) / D, rel=1e-3)
+
+    st = c.get(f"/api/snaps/{sid}/measure").json()
+    assert st["calib"]["markers"] >= 30 and "H" not in st["calib"]
+    assert c.get("/measure/" + sid).status_code == 200
+    assert c.get(f"/snaps/{sid}/flat.jpg").status_code == 200
+
+
+def test_mcp_request_measurements_waits_for_send(store, photo_jpg, monkeypatch):
+    meta = store.add(photo_jpg, "mat.jpg", pending=False)
+    sid = meta["id"]
+    opened = []
+    monkeypatch.setattr(mcp_server, "ui_base", lambda: "http://127.0.0.1:9")
+    monkeypatch.setattr(mcp_server.subprocess, "run", lambda args, **k: opened.append(args))
+
+    async def user():
+        await asyncio.sleep(0.5)
+        ms = store.measurements(sid)
+        assert [t["name"] for t in ms["todo"]] == ["plate_width", "hole_dia"]
+        x, y, w, h = synth.PLATE
+        g = cv2.imread(str(store.flat_path(sid)), cv2.IMREAD_GRAYSCALE)
+        from shopcam import measure
+        d = measure.distance(g, (x + .5, y + 9), (x + w - .5, y + 9))
+        store.save_measurements(sid, {"todo": ms["todo"], "items": [{"id": "a", "name": "plate_width", **d}], "done": True})
+
+    async def run():
+        t = asyncio.create_task(user())
+        out = await mcp_server.request_measurements("latest", ["plate_width", "hole_dia"], timeout_s=20)
+        await t
+        return out
+
+    text = asyncio.run(run())[0]
+    assert "plate_width: 60.0" in text and "not measured: hole_dia" in text
+    assert opened and opened[0][-1].endswith(f"/measure/{sid}")
+    assert "measurable with request_measurements" in mcp_server._describe(store.get(sid))
+
+
+def test_mcp_refuses_non_mat_photo(store):
+    img = np.full((600, 800, 3), 200, np.uint8)
+    store.add(cv2.imencode(".jpg", img)[1].tobytes(), "x.jpg", pending=False)
+    out = asyncio.run(mcp_server.request_measurements("latest", ["a"], timeout_s=5))
+    assert "doesn't show the measuring mat" in out[0]
+
+
+def test_get_outline_is_cad_ready(store, photo_jpg):
+    meta = store.add(photo_jpg, "mat.jpg", pending=False)
+    g = cv2.imread(str(store.flat_path(meta["id"])), cv2.IMREAD_GRAYSCALE)
+    from shopcam import measure
+    x, y, w, h = synth.PLATE
+    o = measure.outline(g, (x + 3, y + 3))
+    store.save_measurements(meta["id"], {"items": [{"id": "o", "name": "plate", "height": 0, **o}], "done": True})
+    j = json.loads(mcp_server.get_outline(meta["id"], "plate"))
+    pts = np.array(j["outer"])
+    assert pts.min(0) == pytest.approx([0, 0], abs=1e-6)
+    assert j["size"] == pytest.approx([w, h], abs=0.15) and len(j["holes"]) == 1

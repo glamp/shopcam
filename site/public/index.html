@@ -104,7 +104,7 @@
   .step code { font: 600 13px var(--mono); background: #fff; padding: 1px 4px; border-radius: 3px; box-shadow: 0 0 0 1px #0002; }
 
   /* commands */
-  .cmds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .cmds { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
   .cmd { padding: 20px; }
   .cmd code { display: inline-block; font: 700 15px var(--mono); color: var(--amber); margin-bottom: 8px; }
   .cmd p { margin: 0; color: #cfcbc3; font-size: 15.5px; }
@@ -206,6 +206,7 @@
   <div class="cmds">
     <div class="cmd card"><code>/shopcam:takephoto</code><p>Push a request to your phone and wait for the shot. Say what you want, or let Claude write the request from what it's working on.</p></div>
     <div class="cmd card"><code>/shopcam:lastphoto 3</code><p>You already took the pictures. Claude pulls the last one, or the last N, with their notes, in order.</p></div>
+    <div class="cmd card"><code>request_measurements</code><p>Claude lists the dimensions it needs; the measuring page opens on your Mac with them as a checklist. Values come back in mm.</p></div>
     <div class="cmd card"><code>/shopcam:showphotos</code><p>Opens them in Preview on your Mac, so you can check Claude is looking at the right ones.</p></div>
   </div>
 </section>
@@ -226,7 +227,7 @@
       </table>
     </div>
     <div class="soon card">
-      <span class="lcd">IN THE SHOP · NEXT</span>
+      <span class="lcd">NEW · MEASURE MODE</span>
       <h3>Measure mode</h3>
       <svg class="mat" viewBox="0 0 280 110" aria-hidden="true">
         <rect width="280" height="110" fill="#f8f8f4"/>
@@ -242,8 +243,13 @@
         <g stroke="#e5483e" stroke-width="1.5" fill="none"><path d="M96 84h96M96 80v8M192 80v8"/></g>
         <text x="144" y="98" fill="#e5483e" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="700" text-anchor="middle">48.20 mm</text>
       </svg>
-      <p>Lay the part on a printed ChArUco mat and shoot from above. shopcam flattens the photo to a true top view at 0.05 mm per pixel. Mark lengths, holes and outlines, and Claude gets them in millimetres, ready for build123d.</p>
-      <p class="label" style="color:var(--amber)">Target: ±0.2 mm · cost: one sheet of paper</p>
+      <p>Print the mat, lay the part in the white area and shoot from above. shopcam flattens the photo to a true top view at 0.05 mm per pixel. Click edges, holes and outlines (they snap to the real edge), and Claude gets named dimensions and polygons in millimetres, ready for build123d.</p>
+      <p class="label" style="color:var(--amber);margin-bottom:14px">±0.2 mm target · cost: one sheet of paper</p>
+      <div class="btns">
+        <a class="btn pri" href="shopcam-mat-letter.pdf" download>Print the mat · Letter</a>
+        <a class="btn sec" href="shopcam-mat-a4.pdf" download>A4</a>
+      </div>
+      <p style="margin-top:12px;font-size:13.5px;color:var(--dim)">Print at 100% / actual size. Calipers across the black bar should read 100.0 mm; if your printer is off, <code style="font-family:var(--mono)">shopcam mat-scale 99.6</code> corrects it.</p>
     </div>
   </div>
 </section>
@@ -275,7 +281,7 @@ claude plugin install shopcam@shopcam</pre>
 <footer>
   <div class="plate">
     <img src="icon.png" alt="">
-    <p>shopcam. Built with Python, a Cloudflare Worker and Claude Code, for people who make things. <a href="https://github.com/glamp/shopcam">Source on GitHub</a>.</p>
+    <p class="label" style="font-size:12px">Built in Colorado &nbsp;•&nbsp; <svg width="27" height="18" viewBox="0 0 24 16" role="img" aria-label="Colorado flag" style="vertical-align:-4px;border-radius:2px;box-shadow:0 0 0 1px #0003"><rect width="24" height="16" fill="#002868"/><rect y="5.33" width="24" height="5.34" fill="#fff"/><path d="M11.9 5.1A4.1 4.1 0 1 0 11.9 10.9" fill="none" stroke="#bf0a30" stroke-width="2.7"/><circle cx="9" cy="8" r="2.05" fill="#ffd700"/></svg></p><a class="label" style="margin-left:auto;font-size:12px;text-decoration:none" href="https://github.com/glamp/shopcam">GitHub</a>
     <div class="scale"></div>
   </div>
 </footer>

@@ -16,6 +16,31 @@ STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD = 40 * 1024 * 1024
 
 
+class Fit(BaseModel):
+    kind: str
+    points: list[list[float]]
+    snap: bool = True
+
+
+class Measurements(BaseModel):
+    todo: list[dict] = []
+    items: list[dict] = []
+    done: bool = False
+
+
+def with_values(items: list[dict], calib: dict) -> list[dict]:
+    from .measure import value
+    out = []
+    for m in items:
+        m = dict(m)
+        try:
+            m["value"] = value(m, calib["camera"])
+        except Exception as e:  # a half-made item shouldn't sink the save
+            m["value"] = {"error": str(e)}
+        out.append(m)
+    return out
+
+
 class NotePatch(BaseModel):
     note: str | None = None
     pending: bool | None = None
@@ -79,6 +104,77 @@ def create_app(store: Store | None = None) -> FastAPI:
             return FileResponse(store.image_path(snap_id))
         except SnapNotFound:
             raise HTTPException(404, "no such snap")
+
+    # ---- measure mode -------------------------------------------------------
+
+    flat_cache: dict[str, object] = {}
+
+    def gray(snap_id: str):
+        import cv2
+        if snap_id not in flat_cache:
+            flat_cache.clear()
+            flat_cache[snap_id] = cv2.imread(str(store.flat_path(snap_id)), cv2.IMREAD_GRAYSCALE)
+        return flat_cache[snap_id]
+
+    def calib_or_404(snap_id: str) -> dict:
+        try:
+            c = store.calib(snap_id)
+        except SnapNotFound:
+            raise HTTPException(404, "no such snap")
+        if not c:
+            raise HTTPException(409, "this photo doesn't show the measuring mat")
+        return c
+
+    @app.get("/measure/{snap_id}")
+    def measure_page(snap_id: str):
+        return FileResponse(STATIC / "measure.html")
+
+    @app.get("/api/snaps/{snap_id}/measure")
+    def measure_state(snap_id: str):
+        try:
+            meta = store.get(snap_id)
+        except SnapNotFound:
+            raise HTTPException(404, "no such snap")
+        c = calib_or_404(meta["id"])
+        ms = store.measurements(meta["id"])
+        ms["items"] = with_values(ms["items"], c)
+        return {"snap": meta, "calib": {k: v for k, v in c.items() if k != "H"}, "measurements": ms}
+
+    @app.post("/api/snaps/{snap_id}/fit")
+    def fit(snap_id: str, body: Fit):
+        from . import measure
+        calib_or_404(snap_id)
+        g, p = gray(snap_id), body.points
+        try:
+            if body.kind == "distance" and len(p) == 2:
+                return measure.distance(g, p[0], p[1], snap=body.snap)
+            if body.kind == "circle" and len(p) == 2:
+                return measure.circle(g, p[0], p[1])
+            if body.kind == "outline" and len(p) == 1:
+                return measure.outline(g, p[0])
+            if body.kind == "angle" and len(p) == 3:
+                return {"kind": "angle", "p1": p[0], "vertex": p[1], "p2": p[2]}
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        raise HTTPException(400, "bad measurement")
+
+    @app.put("/api/snaps/{snap_id}/measurements")
+    def save_measurements(snap_id: str, body: Measurements):
+        c = calib_or_404(snap_id)
+        items = [{k: v for k, v in m.items() if k != "value"} for m in body.items]
+        saved = store.save_measurements(snap_id, {"todo": body.todo, "items": items, "done": body.done})
+        saved["items"] = with_values(saved["items"], c)
+        return saved
+
+    @app.get("/snaps/{snap_id}/flat.jpg")
+    def flat(snap_id: str):
+        try:
+            f = store.flat_path(snap_id)
+        except SnapNotFound:
+            raise HTTPException(404, "no such snap")
+        if not f.is_file():
+            raise HTTPException(404, "not a mat photo")
+        return FileResponse(f)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

@@ -13,6 +13,8 @@ dependencies = [
     "pillow-heif>=0.18",
     "mcp>=1.2",
     "qrcode>=8.0",
+    "opencv-python-headless>=5.1.0.95",
+    "numpy>=2.5.5",
 ]
 
 [project.scripts]

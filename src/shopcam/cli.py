@@ -156,6 +156,51 @@ def _uid() -> int:
     return os.getuid()
 
 
+def cmd_mat(args) -> None:
+    from . import mat
+    out = args.output or f"shopcam-mat-{args.paper}.pdf"
+    mat.save_pdf(out, args.paper)
+    print(f"Wrote {out}. Print at 100% / actual size, then check the black bar "
+          "with calipers: it should read 100.0 mm (if not: shopcam mat-scale <reading>).")
+
+
+def cmd_mat_scale(args) -> None:
+    from .store import Store
+    st = Store()
+    cfg = st.config()
+    if args.reading is None:
+        print(f"mat scale: {cfg.get('mat_scale', 1.0)} (check bar reads {100 * cfg.get('mat_scale', 1.0):.2f} mm)")
+        return
+    if not 90 <= args.reading <= 110:
+        raise SystemExit("Expected the caliper reading of the 100 mm bar, e.g. 99.6")
+    cfg["mat_scale"] = round(args.reading / 100, 5)
+    st.save_config(cfg)
+    n = 0
+    for m in st.list(10_000):
+        if m.get("mat"):
+            st.recalibrate(m["id"])
+            n += 1
+    print(f"Saved: the printed mat is {args.reading:.2f}% of nominal. Re-read {n} mat photo(s).")
+
+
+def cmd_measure(args) -> None:
+    import subprocess
+    import threading
+
+    import uvicorn
+
+    from .server import create_app
+    from .store import Store
+    st = Store()
+    meta = st.get(args.id)
+    if not st.calib(meta["id"]):
+        raise SystemExit(f"Snap {meta['id']} doesn't show the measuring mat.")
+    url = f"http://127.0.0.1:{args.port}/measure/{meta['id']}"
+    print(f"Measuring {meta['id']} at {url} (Ctrl-C to stop)")
+    threading.Timer(1.0, lambda: subprocess.run(["open", url])).start()
+    uvicorn.run(create_app(st), host="127.0.0.1", port=args.port, log_level="warning")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="shopcam")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -190,6 +235,20 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--new-token", action="store_true")
     r.add_argument("--print-token", action="store_true", help="print the token only")
     r.set_defaults(func=cmd_setup_relay)
+
+    mt = sub.add_parser("mat", help="write the printable measuring mat (PDF)")
+    mt.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    mt.add_argument("-o", "--output")
+    mt.set_defaults(func=cmd_mat)
+
+    ms = sub.add_parser("mat-scale", help="correct for a printer that scaled the mat")
+    ms.add_argument("reading", nargs="?", type=float, help="calipers across the 100 mm bar, e.g. 99.6")
+    ms.set_defaults(func=cmd_mat_scale)
+
+    me = sub.add_parser("measure", help="open the measuring page for a mat photo")
+    me.add_argument("id", nargs="?", default="latest")
+    me.add_argument("--port", type=int, default=8770)
+    me.set_defaults(func=cmd_measure)
 
     args = p.parse_args(argv)
     args.func(args)
