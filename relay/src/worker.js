@@ -15,7 +15,7 @@
 // Objects expire through an R2 lifecycle rule (see README); the Mac keeps its own copy.
 
 import PAGE from "../../src/shopcam/static/index.html";
-import ICON from "../../src/shopcam/static/icon.png";
+import ICON from "../../src/shopcam/static/icon-tape.png";
 import MANIFEST from "../../src/shopcam/static/manifest.webmanifest";
 import SW from "../../src/shopcam/static/sw.js";
 import { sendPush, vapidKeys } from "./webpush.js";
@@ -242,7 +242,7 @@ export default {
     if (path === "sw.js") {
       return new Response(SW, { headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" } });
     }
-    if (path === "static/icon.png") {
+    if (path === "static/icon-tape.png" || path === "static/icon.png") {
       return new Response(ICON, { headers: { "Content-Type": "image/png", "Cache-Control": "max-age=86400" } });
     }
     try {
