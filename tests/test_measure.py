@@ -172,3 +172,31 @@ def test_page_load_fills_in_auto_measurements_once(store, photo_jpg):
     c.put(f"/api/snaps/{meta['id']}/measurements", json={"items": st["items"][:1]})
     again = c.get(f"/api/snaps/{meta['id']}/measure").json()["measurements"]
     assert [m["name"] for m in again["items"]] == ["part"]
+
+
+def test_hand_edits_notes_and_redetect(store, photo_jpg):
+    meta = store.add(photo_jpg, "mat.jpg", pending=False)
+    sid = meta["id"]
+    c = TestClient(create_app(store))
+    items = c.get(f"/api/snaps/{sid}/measure").json()["measurements"]["items"]
+    part = next(m for m in items if m["name"] == "part")
+    # drag a corner out 5 mm: the size comes from the points now, not the stale fit
+    x, y, w, h = synth.PLATE
+    k = max(range(len(part["points"])), key=lambda i: part["points"][i][0] + part["points"][i][1])
+    part["points"][k] = [part["points"][k][0] + 5, part["points"][k][1]]
+    part.pop("min_rect"), part.pop("corner_radius", None)
+    part.update(edited=True, note="the bottom face")
+    pin = {"id": "n1", "name": "note_1", "kind": "note", "point": [70, 90], "note": "mates with the bracket"}
+    saved = c.put(f"/api/snaps/{sid}/measurements",
+                  json={"items": [part, pin], "note": "PLA, printed flat", "done": True}).json()
+    assert saved["note"] == "PLA, printed flat"
+    assert saved["items"][0]["value"]["min_rect_mm"][0] > w + 1
+    text = mcp_server._summary(sid)
+    assert "(adjusted by hand)" in text and "note: the bottom face" in text
+    assert "note pinned at (70.0, 90.0): mates with the bracket" in text
+    assert "note from the user: PLA, printed flat" in text
+    # re-detect finds the original again, without saving
+    found = c.post(f"/api/snaps/{sid}/auto").json()["items"]
+    assert [m["name"] for m in found] == ["part", "part_hole_1"]
+    assert found[0]["value"]["min_rect_mm"][0] == pytest.approx(w, abs=0.15)
+    assert len(store.measurements(sid)["items"]) == 2
