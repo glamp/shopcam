@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>shopcam: photos from the shop floor, straight into Claude Code</title>
-<meta name="description" content="Ask for a photo from Claude Code. Your phone buzzes, you snap it and talk, and Claude is looking at it a second later. Free, nothing to install from the App Store.">
+<title>shopcam: phone photos of your parts, sent to Claude Code</title>
+<meta name="description" content="Ask for a photo from Claude Code. Your phone buzzes, you take the photo and say what you see, and Claude has it about a second later. Free, and there is no App Store app to install.">
 <meta property="og:title" content="shopcam">
-<meta property="og:description" content="Photos from the shop floor, straight into Claude Code.">
+<meta property="og:description" content="Send phone photos of a part to Claude Code.">
 <meta property="og:image" content="phone-compose.jpg">
 <link rel="icon" href="icon-tape.png">
 <style>
@@ -158,7 +158,7 @@
   <div class="hero-copy card">
     <span class="lcd">● LINK&nbsp;&nbsp;PHONE → CLAUDE 0.9 S</span>
     <h1>Show Claude <em>the actual part.</em></h1>
-    <p>Ask for a photo from Claude Code. Your phone buzzes, you snap it and say what's wrong, and Claude is looking at it a second later. No AirDrop, no screenshots of screenshots, no typing out what the calipers said.</p>
+    <p>Ask for a photo from Claude Code. Your phone buzzes, you take the photo and say what's wrong, and Claude has it about a second later.</p>
     <div class="btns">
       <a class="btn pri" href="#setup">Set it up
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
@@ -183,7 +183,7 @@
 
 <span class="a">⏺</span> The handle loop is roughly 30 × 42 mm inside, using your 12 mm as the
   reference. I'll make the hook arm in mug_rack.py 22 mm wide with a 3 mm
-  lip, so it slips through the handle with room to spare.</pre>
+  lip, so it fits through the handle.</pre>
   </div>
 </section>
 
@@ -191,13 +191,13 @@
   <div class="sec-h"><h2>How it works</h2><span class="label">4 steps · about 10 seconds</span></div>
   <div class="steps">
     <div class="step graph"><div class="tb"><div><small>STEP</small><b>01</b></div><div><small>WHERE</small><b>TERMINAL</b></div></div>
-      <div class="body"><h3>Claude asks</h3><p>Type <code>/shopcam:takephoto</code>, or Claude decides it needs to see the part and asks on its own.</p></div></div>
+      <div class="body"><h3>Claude asks</h3><p>Type <code>/shopcam:takephoto</code>, or Claude asks for a photo when it needs one.</p></div></div>
     <div class="step graph"><div class="tb"><div><small>STEP</small><b>02</b></div><div><small>WHERE</small><b>POCKET</b></div></div>
       <div class="body"><h3>Your phone buzzes</h3><p>"Claude wants a photo: hinge from the side." Tap it and the camera page opens with the request on top.</p></div></div>
     <div class="step graph"><div class="tb"><div><small>STEP</small><b>03</b></div><div><small>WHERE</small><b>BENCH</b></div></div>
       <div class="body"><h3>Snap and talk</h3><p>The photo uploads while you hold the mic and say what's off. Whisper turns it into the note.</p></div></div>
     <div class="step graph"><div class="tb"><div><small>STEP</small><b>04</b></div><div><small>WHERE</small><b>TERMINAL</b></div></div>
-      <div class="body"><h3>Claude sees it</h3><p>Photo and note land in the session that asked. Claude zooms into the detail at full resolution and keeps working.</p></div></div>
+      <div class="body"><h3>Claude sees it</h3><p>The photo and note go to the Claude Code session that asked. Claude can crop to any detail at full resolution.</p></div></div>
   </div>
 </section>
 
@@ -216,15 +216,15 @@
   <div class="specs">
     <div class="graph" style="overflow:hidden">
       <table>
-        <tr><th>Cost</th><td><b>Free.</b> No account, no card.</td></tr>
+        <tr><th>Cost</th><td><b>Free.</b> No account needed.</td></tr>
         <tr><th>Setup</th><td>Three commands on your Mac, then <b>Add to Home Screen</b> on your iPhone.</td></tr>
         <tr><th>Phone → Claude</th><td>About <b>1 s</b> after you hit Send, from any network, cellular included.</td></tr>
-        <tr><th>Phone app</th><td>Nothing from the App Store. It runs from your Home Screen, with its own notifications (iOS 16.4+).</td></tr>
+        <tr><th>Phone app</th><td>A web app on your Home Screen, with notifications (iOS 16.4+). Nothing to install from the App Store.</td></tr>
         <tr><th>Dictation</th><td>Hold the mic and talk; Whisper turns it into the note.</td></tr>
         <tr><th>Resolution</th><td><b>1568 px</b> overview to Claude, <b>full-res</b> crops on demand.</td></tr>
         <tr><th>Measuring</th><td>Printed mat, flattened to <b>0.05 mm/px</b>. Edges snap; target <b>±0.2 mm</b>.</td></tr>
         <tr><th>Your photos</th><td>Kept on your Mac in <b>~/shopcam</b>. The relay's copy is deleted after <b>7 days</b>.</td></tr>
-        <tr><th>Privacy</th><td>Your link has a private 192-bit key and is the only way in. Prefer your own server? The relay is one Cloudflare Worker you can <a href="https://github.com/glamp/shopcam#self-hosting">host yourself</a>.</td></tr>
+        <tr><th>Privacy</th><td>Your link contains a random 192-bit key, and only that link can see your photos. The relay is one Cloudflare Worker, so you can also <a href="https://github.com/glamp/shopcam#self-hosting">host it yourself</a>.</td></tr>
         <tr><th>Needs</th><td>A Mac, an iPhone, Claude Code and <a href="https://docs.astral.sh/uv/">uv</a>.</td></tr>
       </table>
     </div>
@@ -246,7 +246,7 @@
         <text x="144" y="98" fill="#e5483e" font-family="ui-monospace, Menlo, monospace" font-size="9" font-weight="700" text-anchor="middle">48.20 mm</text>
       </svg>
       <p>Print the mat, lay the part in the white area and shoot from above. shopcam flattens the photo to a true top view at 0.05 mm per pixel. Click edges, holes and outlines (they snap to the real edge), and Claude gets named dimensions and polygons in millimetres, ready for build123d.</p>
-      <p class="label" style="color:var(--amber);margin-bottom:14px">±0.2 mm target · cost: one sheet of paper</p>
+      <p class="label" style="color:var(--amber);margin-bottom:14px">±0.2 mm target · printed on plain paper</p>
       <div class="btns">
         <a class="btn pri" href="shopcam-mat-letter.pdf" download>Print the mat · Letter</a>
         <a class="btn sec" href="shopcam-mat-a4.pdf" download>A4</a>
