@@ -1,11 +1,11 @@
 # End-to-end: wrangler dev relay + real MCP server + a simulated phone.
-#   cd relay && echo SHOPCAM_TOKEN=testtoken123 > .dev.vars && npx wrangler dev --port 8788
-#   SHOPCAM_HOME=$(mktemp -d) sh -c 'echo {\"relay_url\":\"http://localhost:8788\",\"relay_token\":\"testtoken123\"} > $SHOPCAM_HOME/config.json && uv run python relay/e2e_relay.py'
+#   cd relay && echo SHOPCAM_TOKEN=e2e-test-token-0123456789abcdef > .dev.vars && npx wrangler dev --port 8788
+#   SHOPCAM_HOME=$(mktemp -d) sh -c 'echo {\"relay_url\":\"http://localhost:8788\",\"relay_token\":\"e2e-test-token-0123456789abcdef\"} > $SHOPCAM_HOME/config.json && uv run python relay/e2e_relay.py'
 import asyncio, io, json, os, sys, threading, time, urllib.request
 from PIL import Image
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-B = "http://localhost:8788/t/testtoken123/"
+B = "http://localhost:8788/t/e2e-test-token-0123456789abcdef/"
 
 def phone_jpeg():  # landscape pixels + EXIF "rotate 90" like an upright iPhone shot
     buf = io.BytesIO(); ex = Image.Exif(); ex[0x0112] = 6

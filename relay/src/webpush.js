@@ -24,14 +24,20 @@ async function hkdf(salt, ikm, info, bytes) {
 }
 
 export async function vapidKeys(bucket) {
-  const obj = await bucket.get("push/vapid.json");
+  const obj = await bucket.get("cfg/vapid.json");
   if (obj) return obj.json();
+  const old = await bucket.get("push/vapid.json"); // first version kept it here
+  if (old) {
+    const keys = await old.json();
+    await bucket.put("cfg/vapid.json", JSON.stringify(keys));
+    return keys;
+  }
   const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const keys = {
     publicKey: b64u(await crypto.subtle.exportKey("raw", kp.publicKey)),
     privateJwk: await crypto.subtle.exportKey("jwk", kp.privateKey),
   };
-  await bucket.put("push/vapid.json", JSON.stringify(keys));
+  await bucket.put("cfg/vapid.json", JSON.stringify(keys));
   return keys;
 }
 

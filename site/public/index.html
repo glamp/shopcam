@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shopcam: photos from the shop floor, straight into Claude Code</title>
-<meta name="description" content="Ask for a photo from Claude Code. Your phone buzzes, you snap it and talk, and Claude is looking at it a second later. Free, self-hosted on Cloudflare.">
+<meta name="description" content="Ask for a photo from Claude Code. Your phone buzzes, you snap it and talk, and Claude is looking at it a second later. Free, nothing to install from the App Store.">
 <meta property="og:title" content="shopcam">
 <meta property="og:description" content="Photos from the shop floor, straight into Claude Code.">
 <meta property="og:image" content="phone-compose.jpg">
@@ -216,15 +216,16 @@
   <div class="specs">
     <div class="graph" style="overflow:hidden">
       <table>
-        <tr><th>Cost</th><td><b>$0</b>. Runs on your own free Cloudflare account (Workers, R2, Workers AI).</td></tr>
+        <tr><th>Cost</th><td><b>Free.</b> No account, no card.</td></tr>
+        <tr><th>Setup</th><td>Three commands on your Mac, then <b>Add to Home Screen</b> on your iPhone.</td></tr>
         <tr><th>Phone → Claude</th><td>About <b>1 s</b> after you hit Send, from any network, cellular included.</td></tr>
-        <tr><th>Phone app</th><td>Nothing from the App Store. Add the page to your Home Screen and it runs as an app, with its own notifications (iOS 16.4+).</td></tr>
-        <tr><th>Dictation</th><td>Whisper on Workers AI, in your Cloudflare account.</td></tr>
+        <tr><th>Phone app</th><td>Nothing from the App Store. It runs from your Home Screen, with its own notifications (iOS 16.4+).</td></tr>
+        <tr><th>Dictation</th><td>Hold the mic and talk; Whisper turns it into the note.</td></tr>
         <tr><th>Resolution</th><td><b>1568 px</b> overview to Claude, <b>full-res</b> crops on demand.</td></tr>
-        <tr><th>Measuring</th><td>Printed ArUco mat, flattened to <b>0.05 mm/px</b>. Edges snap; target <b>±0.2 mm</b>.</td></tr>
-        <tr><th>Storage</th><td>Photos live on your Mac in <b>~/shopcam</b>. The relay deletes its copy after <b>7 days</b>.</td></tr>
-        <tr><th>Access</th><td>One secret URL. No accounts, no third-party AI services.</td></tr>
-        <tr><th>Needs</th><td>Mac, iPhone, Claude Code, uv, Node.js, a free Cloudflare account.</td></tr>
+        <tr><th>Measuring</th><td>Printed mat, flattened to <b>0.05 mm/px</b>. Edges snap; target <b>±0.2 mm</b>.</td></tr>
+        <tr><th>Your photos</th><td>Kept on your Mac in <b>~/shopcam</b>. The relay's copy is deleted after <b>7 days</b>.</td></tr>
+        <tr><th>Privacy</th><td>Your link has a private 192-bit key and is the only way in. Prefer your own server? The relay is one Cloudflare Worker you can <a href="https://github.com/glamp/shopcam#self-hosting">host yourself</a>.</td></tr>
+        <tr><th>Needs</th><td>A Mac, an iPhone, Claude Code and <a href="https://docs.astral.sh/uv/">uv</a>.</td></tr>
       </table>
     </div>
     <div class="soon card" id="mat">
@@ -256,26 +257,19 @@
 </section>
 
 <section id="setup">
-  <div class="sec-h"><h2>Setup</h2><span class="label">once · about 10 minutes</span></div>
+  <div class="sec-h"><h2>Setup</h2><span class="label">once · about 2 minutes</span></div>
   <div class="setup card">
-<pre><span class="c"># 1. the CLI</span>
-git clone https://github.com/glamp/shopcam &amp;&amp; cd shopcam
-uv tool install --editable .
+<pre><span class="c"># 1. install</span>
+uv tool install git+https://github.com/glamp/shopcam
 
-<span class="c"># 2. the relay, on your free Cloudflare account</span>
-cd relay &amp;&amp; npm install &amp;&amp; npx wrangler login
-npx wrangler r2 bucket create shopcam-snaps
-npx wrangler r2 bucket lifecycle add shopcam-snaps expire-7d --expire-days 7 -y
-npx wrangler deploy                <span class="c"># prints https://shopcam-relay.&lt;you&gt;.workers.dev</span>
-shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
-shopcam setup-relay <span class="a">https://shopcam-relay.&lt;you&gt;.workers.dev</span>   <span class="c"># prints your phone URL + QR</span>
-cd ..
+<span class="c"># 2. get your private link (prints a QR code for your phone)</span>
+shopcam setup
 
-<span class="c"># 3. the Claude Code plugin</span>
-claude plugin marketplace add "$PWD"
+<span class="c"># 3. add it to Claude Code</span>
+claude plugin marketplace add glamp/shopcam
 claude plugin install shopcam@shopcam</pre>
   </div>
-  <p class="note"><b>On the iPhone:</b> scan the QR, tap Share → <b>Add to Home Screen</b>, open shopcam from the Home Screen and tap <b>Turn on</b> for notifications. Treat that URL like a password: it's the only key.</p>
+  <p class="note"><b>On the iPhone:</b> scan the QR, tap Share → <b>Add to Home Screen</b>, open shopcam from the Home Screen and tap <b>Turn on</b> for notifications. Then try <code style="font-family:var(--mono)">/shopcam:takephoto</code> in Claude Code.</p>
 </section>
 
 <footer>

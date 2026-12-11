@@ -9,32 +9,40 @@ Get photos from your iPhone into Claude Code. Snap a photo, dictate a note, and 
 - **`/shopcam:showphotos [N]`**: opens them in Preview on your Mac so you can check they're the right ones. You can also run `shopcam open 3` from a terminal.
 - You can also just snap something from the home-screen icon, then tell Claude "see the last photo."
 
-The phone talks to a small Cloudflare Worker (`relay/`), so it works from any network, including cellular. The Mac pulls new photos into `~/shopcam/snaps/`, and the relay drops its copies after 7 days. The token in the phone URL is the only key, so treat that URL like a password. Without a relay, the same page runs on your LAN with `shopcam serve`.
+The phone talks to a small relay (a Cloudflare Worker, `relay/`), so it works from any network, including cellular. The Mac pulls new photos into `~/shopcam/snaps/`, and the relay drops its copies after 7 days.
 
-## Setup (once)
+## Setup (once, about 2 minutes)
 
 ```sh
-# 1. Get the code and install the CLI (editable, so code changes apply without reinstalling)
-git clone https://github.com/glamp/shopcam && cd shopcam
-uv tool install --editable .
-
-# 2. Deploy the relay to your Cloudflare account
-cd relay && npm install
-npx wrangler login
-npx wrangler r2 bucket create shopcam-snaps
-npx wrangler r2 bucket lifecycle add shopcam-snaps expire-7d --expire-days 7 -y
-npx wrangler deploy            # prints https://shopcam-relay.<you>.workers.dev
-shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
-shopcam setup-relay https://shopcam-relay.<you>.workers.dev   # checks it, prints phone URL + QR
-
-cd ..
-
-# 3. The Claude Code plugin (slash commands + MCP server)
-claude plugin marketplace add "$PWD"
+uv tool install git+https://github.com/glamp/shopcam   # 1. install
+shopcam setup                                           # 2. your private link + a QR for your phone
+claude plugin marketplace add glamp/shopcam             # 3. add it to Claude Code
 claude plugin install shopcam@shopcam
 ```
 
-On the iPhone, open the URL `shopcam url` prints, use **Share → Add to Home Screen**, then open shopcam from the Home Screen and tap **Turn on** for notifications (iOS 16.4+ Web Push, sent by the relay). `shopcam setup-notify` (the ntfy app) still works as a fallback.
+On the iPhone, scan the QR, use **Share → Add to Home Screen**, then open shopcam from the Home Screen and tap **Turn on** for notifications (Web Push, iOS 16.4+). `shopcam url` shows the link and QR again.
+
+`shopcam setup` signs you up on the shared relay at `relay.shopcam.dev`. There's no account: you get a random 192-bit token, and the link that contains it is the only key, so treat it like a password. The relay only stores a hash of the token, keeps photos for 7 days, and the Mac keeps its own copies.
+
+## Self-hosting
+
+The relay is one Cloudflare Worker (`relay/`), using R2 for storage and Workers AI for dictation, and it fits in Cloudflare's free tier. To run your own instead of using `relay.shopcam.dev`:
+
+```sh
+git clone https://github.com/glamp/shopcam && cd shopcam
+uv tool install --editable .
+cd relay && npm install && npx wrangler login
+npx wrangler r2 bucket create shopcam-snaps
+npx wrangler r2 bucket lifecycle add shopcam-snaps photos-7d snaps/ --expire-days 7 -y
+npx wrangler r2 bucket lifecycle add shopcam-snaps meta-7d meta/ --expire-days 7 -y
+npx wrangler deploy            # prints https://shopcam-relay.<you>.workers.dev
+shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
+shopcam setup-relay https://shopcam-relay.<you>.workers.dev   # checks it, prints phone URL + QR
+cd ..
+claude plugin marketplace add "$PWD" && claude plugin install shopcam@shopcam
+```
+
+Sign-up stays off on a self-hosted relay (`OPEN_SIGNUP = "0"` in `wrangler.toml`); it only answers to your `SHOPCAM_TOKEN`. To run the hosted relay itself: `npx wrangler deploy --domain relay.shopcam.dev --var OPEN_SIGNUP:1`. Without any relay, `shopcam serve` runs the phone page on your LAN.
 
 ## How it works
 

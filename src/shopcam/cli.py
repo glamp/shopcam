@@ -116,6 +116,46 @@ def cmd_setup_notify(args) -> None:
     print("\nSent a test notification." if not problem else f"\nTest push failed: {problem}")
 
 
+HOSTED_RELAY = "https://relay.shopcam.dev"
+
+
+def cmd_setup(args) -> None:
+    """One step: get a private link on the shopcam relay and show it as a QR code."""
+    import json
+    import urllib.request
+
+    from .relay import Relay, RelayError
+    from .store import Store
+
+    store = Store()
+    cfg = store.config()
+    if cfg.get("relay_url") and cfg.get("relay_token") and not args.new:
+        print(f"Already set up with {cfg['relay_url']} (shopcam setup --new for a fresh link).\n")
+        print_url(DEFAULT_PORT)
+        return
+    base = (args.relay or HOSTED_RELAY).rstrip("/")
+    req = urllib.request.Request(f"{base}/api/new", data=b"", method="POST",
+                                 headers={"User-Agent": "shopcam-cli"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            got = json.load(r)
+    except Exception as e:
+        raise SystemExit(f"Couldn't reach {base}: {e}")
+    cfg.update(relay_url=base, relay_token=got["token"])
+    store.save_config(cfg)
+    (store.root / "relay_state.json").unlink(missing_ok=True)  # a new link starts a new history
+    try:
+        Relay.from_config(store)._json("GET", "api/request")
+    except RelayError as e:
+        raise SystemExit(f"Got a link but it doesn't answer: {e}")
+    print("Your private shopcam link is ready.\n")
+    print_url(DEFAULT_PORT)
+    print("\nOn the iPhone: scan the QR, Share → Add to Home Screen, open shopcam from")
+    print("the Home Screen and tap Turn on. Then in Claude Code:")
+    print("  claude plugin marketplace add glamp/shopcam")
+    print("  claude plugin install shopcam@shopcam")
+
+
 def cmd_setup_relay(args) -> None:
     """Point the Mac at a deployed relay, making the token if needed.
 
@@ -230,7 +270,12 @@ def main(argv: list[str] | None = None) -> None:
     n.add_argument("--new", action="store_true", help="make a new topic")
     n.set_defaults(func=cmd_setup_notify)
 
-    r = sub.add_parser("setup-relay", help="use the Cloudflare relay (any network)")
+    su = sub.add_parser("setup", help="get your private link (hosted relay) and a QR for your phone")
+    su.add_argument("--new", action="store_true", help="replace the current link with a new one")
+    su.add_argument("--relay", help=f"relay to sign up on (default {HOSTED_RELAY})")
+    su.set_defaults(func=cmd_setup)
+
+    r = sub.add_parser("setup-relay", help="use your own self-hosted relay")
     r.add_argument("url", nargs="?", help="Worker URL, e.g. https://shopcam-relay.<you>.workers.dev")
     r.add_argument("--new-token", action="store_true")
     r.add_argument("--print-token", action="store_true", help="print the token only")
