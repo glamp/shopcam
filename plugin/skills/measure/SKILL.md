@@ -5,22 +5,24 @@ description: Get real dimensions (mm) of a physical part with the shopcam measur
 
 # /shopcam:measure
 
-Get measurements from a photo of the part on the printed shopcam mat.
+Measure whatever the user puts on the printed shopcam mat. It's automatic:
+every part on the mat gets its outline (top face), size, corner radius and
+round holes (diameter + centre). The user only checks the result and sends.
 
-1. Decide what you need, as short snake_case names, e.g. `foot_length`,
-   `foot_width`, `pin_hole`, `outline`. Use $ARGUMENTS if given.
+1. Don't ask what to measure, and don't make up a checklist. Only pass
+   `items` for a specific feature you need by name that an outline and its
+   holes won't give (e.g. `slot_depth`, `boss_dia`), or what $ARGUMENTS names.
 2. If the latest snap already shows the mat (get_snap/list_snaps say
-   "on the measuring mat: yes") and it's the right part, call
-   `request_measurements(id="latest", items=[...])`. Otherwise call
-   `request_measurements(id="new", items=[...])`: it pings the phone for a
-   photo of the part on the mat first.
-3. Tell the user in one line what's happening: phone ping (if new), then the
-   measuring page opens on their Mac with your list; click edges, holes and
-   outlines, then Send.
-4. Use the values. For profiles, `get_outline(id, name)` gives a polygon in
+   "on the measuring mat: yes"), call `request_measurements(id="latest")`.
+   Otherwise `request_measurements(id="new")`: it pings the phone for a photo
+   of the part on the mat first. Whatever's on the mat is the part.
+3. Tell the user in one line: phone ping (if new), then the page opens on
+   their Mac already measured; check the outlines and hit Send.
+4. Use the values. For profiles, `get_outline(id, "part")` gives a polygon in
    mm (y up, origin bottom-left) for build123d `Polyline`/`make_face` or
-   OpenSCAD `polygon()`.
+   OpenSCAD `polygon()`. If a part is flagged raised (its side wall shows),
+   the outline is its top face and reads slightly big: ask for the thickness
+   (calipers) and re-read with that as h, or say the size is the top face's.
 
-Notes: values are on the mat plane unless the user set a height for the
-measurement (edges raised off the paper). If no mat was printed yet, it's at
-https://shopcam.dev (Print the mat), or `shopcam mat`.
+If no mat was printed yet, it's at https://shopcam.dev (Print the mat), or
+`shopcam mat`.

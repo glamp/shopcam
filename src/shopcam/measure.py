@@ -168,12 +168,262 @@ def value(m: dict, cam: dict) -> dict:
         x1, y1 = pts.max(0)
         D = cam["height_mm"]
         s = (D - h) / D if h else 1.0
-        return {"width_mm": round(float(x1 - x0), 3), "height_mm": round(float(y1 - y0), 3),
-                "min_rect_mm": [round(m["min_rect"]["w"] * s, 3), round(m["min_rect"]["h"] * s, 3)],
-                "points": len(pts), "holes": len(m.get("holes", []))}
+        mr = m.get("min_rect")
+        if not mr:  # edited by hand: from the points as they are now
+            (_, (rw, rh), _) = cv2.minAreaRect(np.asarray(m["points"], np.float32))
+            mr = {"w": max(rw, rh), "h": min(rw, rh)}
+        out = {"width_mm": round(float(x1 - x0), 3), "height_mm": round(float(y1 - y0), 3),
+               "min_rect_mm": [round(float(mr["w"]) * s, 3), round(float(mr["h"]) * s, 3)],
+               "points": len(pts), "holes": len(m.get("holes", []))}
+        if m.get("corner_radius") is not None:
+            out["corner_radius_mm"] = round(m["corner_radius"] * s, 2)
+        if (m.get("wall_mm") or 0) >= 0.5 and not h:
+            out["raised"] = True  # a side wall shows: it's thick, and the top face reads a bit big
+        return out
     if k == "angle":
         a, o, b = (np.asarray(m[p], float) for p in ("p1", "vertex", "p2"))
         v1, v2 = a - o, b - o
         ang = math.degrees(math.atan2(v1[0] * v2[1] - v1[1] * v2[0], v1 @ v2))
         return {"deg": round(abs(ang), 2)}
     return {}
+
+
+# ---- automatic: find every part on the mat, no clicks ---------------------------
+
+from functools import lru_cache  # noqa: E402
+
+from . import mat  # noqa: E402
+
+EDGE_HI, EDGE_LO = 40.0, 12.0  # colour gradient (Lab, Sobel) that seeds / extends an edge
+MIN_PART_MM2 = 25.0
+MAX_WALL_MM = 6.0  # widest side wall we'll look for inside the silhouette
+HOLE_DE = 10.0  # colour distance (see _de) under which a gap in the part is the mat showing through
+DE_W = np.array([0.3, 1.5, 1.5], np.float32)  # Lab weights: lighting moves L, so trust colour more
+
+
+@lru_cache(maxsize=4)
+def _ink(shape: tuple[int, int], mat_scale: float) -> np.ndarray:
+    """The mat's own printing (markers, text, scale bar), any paper size, grown by 1 mm."""
+    H, W = shape
+    ink = np.zeros((H, W), np.uint8)
+    for paper, (pw, ph) in mat.PAPERS.items():
+        pg = np.array(mat.render(paper, PX_PER_MM * 25.4 / mat_scale).convert("L"))
+        ox = round((pw - mat.FRAME_W) / 2 * PX_PER_MM)
+        oy = round((ph - mat.FRAME_H) / 2 * PX_PER_MM)
+        crop = pg[oy:oy + H, ox:ox + W] < 128
+        ink[:crop.shape[0], :crop.shape[1]] |= crop.astype(np.uint8)
+    return cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * PX_PER_MM + 1,) * 2))
+
+
+def _edges(lab: np.ndarray, ignore: np.ndarray) -> np.ndarray:
+    g = np.zeros(lab.shape[:2], np.float32)
+    for c in range(3):
+        gx = cv2.Sobel(lab[..., c], cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(lab[..., c], cv2.CV_32F, 0, 1, ksize=3)
+        g = np.maximum(g, np.hypot(gx, gy))
+    g[ignore > 0] = 0
+    lo = (g > EDGE_LO).astype(np.uint8)  # hysteresis: weak edges count if they touch a strong one
+    n, lb = cv2.connectedComponents(lo)
+    keep = np.zeros(n, bool)
+    keep[np.unique(lb[g > EDGE_HI])] = True
+    keep[0] = False
+    return keep[lb].astype(np.uint8)
+
+
+def _wall_widths(gray: np.ndarray, pts: np.ndarray, normals: np.ndarray) -> np.ndarray:
+    """Width (mm) of a visible side wall just inside each silhouette point, else 0.
+
+    A raised part seen a little from the side shows its wall on the camera's
+    side: a band between the silhouette and the top face's edge.
+    """
+    step = 1 / PX_PER_MM
+    s = np.arange(0.0, MAX_WALL_MM, step)
+    q = ((pts[:, None, :] + s[None, :, None] * normals[:, None, :]) * PX_PER_MM).astype(np.float32)
+    prof = cv2.remap(gray, q[..., 0], q[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+    prof = cv2.GaussianBlur(prof, (0, 0), sigmaX=1.2, sigmaY=0.01)
+    g = np.abs(np.gradient(prof, axis=1))
+    w = np.zeros(len(pts))
+    first = int(1.0 / step)
+    for i in range(len(pts)):
+        e1 = int(np.argmax(g[i, :first]))  # the silhouette edge itself
+        lo = e1 + int(0.4 / step)
+        if lo >= len(s) - 1:
+            continue
+        e2 = lo + int(np.argmax(g[i, lo:]))
+        if g[i, e2] < max(4.0, 0.5 * g[i, e1]):
+            continue
+        band = prof[i, e1 + 3:max(e1 + 4, e2 - 3)]
+        face = prof[i, e2 + 3:e2 + 3 + int(1.0 / step)]
+        if len(face) > 5 and abs(face.mean() - band.mean()) > 25:
+            w[i] = s[e2]
+    # a real wall runs along the edge: take the running median over ~8 mm
+    win = 8
+    pad = np.r_[w[-win:], w, w[:win]]
+    return np.array([np.median(pad[i:i + 2 * win + 1]) for i in range(len(w))])
+
+
+def _contour_normals(c: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    d = np.roll(c, -3, 0) - np.roll(c, 3, 0)
+    n = np.c_[-d[:, 1], d[:, 0]].astype(float)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
+    # point them inward
+    probe = np.round((c + 4 * n)).astype(int)
+    h, w = mask.shape
+    probe[:, 0] = probe[:, 0].clip(0, w - 1)
+    probe[:, 1] = probe[:, 1].clip(0, h - 1)
+    inside = mask[probe[:, 1], probe[:, 0]] > 0
+    if inside.mean() < 0.5:
+        n = -n
+    return n
+
+
+def _smooth_closed(p: np.ndarray, k: int = 2) -> np.ndarray:
+    """Running mean over 2k+1 neighbours of a closed polyline (takes out edge-snap jitter)."""
+    pad = np.r_[p[-k:], p, p[:k]]
+    return np.array([pad[i:i + 2 * k + 1].mean(0) for i in range(len(p))])
+
+
+def _rounded_rect(pts: np.ndarray, rect) -> dict | None:
+    """Fit a rounded rectangle: side-to-side sizes from the straight runs (so a burr or
+    shadow at one corner doesn't count) and the corner radius from the arcs.
+    None if the outline isn't one."""
+    (cx, cy), (w, h), ang = rect
+    t = math.radians(ang)
+    R = np.array([[math.cos(t), math.sin(t)], [-math.sin(t), math.cos(t)]])
+    uv = (pts - [cx, cy]) @ R.T
+    a, b = w / 2, h / 2
+    sides = []
+    for ax, half, other in ((0, a, b), (1, b, a)):
+        mid = np.abs(uv[:, 1 - ax]) < other * 0.6  # middle 60 % of each side
+        lo = uv[mid & (uv[:, ax] < -half * 0.8), ax]
+        hi = uv[mid & (uv[:, ax] > half * 0.8), ax]
+        if len(lo) < 5 or len(hi) < 5 or max(lo.std(), hi.std()) > 0.4:
+            return None
+        sides.append((np.median(lo), np.median(hi)))
+    (u0, u1), (v0, v1) = sides
+    radii = []
+    for sx, ux in ((-1, u0), (1, u1)):
+        for sy, vy in ((-1, v0), (1, v1)):
+            q = uv[(uv[:, 0] * sx > 0) & (uv[:, 1] * sy > 0)]
+            arc = q[(np.abs(q[:, 0]) < abs(ux) - 0.3) & (np.abs(q[:, 1]) < abs(vy) - 0.3)]
+            if len(arc) < 4:
+                radii.append(0.0)
+                continue
+            c, r, res = _fit_circle(arc)
+            if np.sqrt((res ** 2).mean()) < 0.25 and r < min(a, b):
+                radii.append(r)
+    out = {"w": round(float(u1 - u0), 3), "h": round(float(v1 - v0), 3)}
+    if len(radii) >= 3:
+        out["corner_radius"] = round(float(np.median(radii)), 2)
+    if out["w"] < out["h"]:
+        out["w"], out["h"] = out["h"], out["w"]
+    return out
+
+
+def auto(bgr: np.ndarray, mat_scale: float = 1.0) -> list[dict]:
+    """Every part in the white field, measured: outline (top face), size, corner radius, holes.
+
+    Returns measurement items (the same shapes the measuring page makes), named
+    part / part_hole_1 ... (part_2, part_2_hole_1 ... when there's more than one).
+    """
+    H, W = bgr.shape[:2]
+    fx0, fy0, fx1, fy1 = [int(round(v * mat_scale * PX_PER_MM)) for v in FIELD]
+    ignore = _ink((H, W), mat_scale).copy()
+    outside = np.ones((H, W), np.uint8)
+    outside[fy0:fy1, fx0:fx1] = 0
+    ignore |= outside
+    lab = cv2.cvtColor(cv2.GaussianBlur(bgr, (0, 0), 2), cv2.COLOR_BGR2LAB).astype(np.float32)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    e = _edges(lab, ignore)
+
+    close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(1.5 * PX_PER_MM) | 1,) * 2)
+    e = cv2.morphologyEx(e, cv2.MORPH_CLOSE, close)
+    cs, _ = cv2.findContours(e, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    sil = np.zeros((H, W), np.uint8)
+    cv2.drawContours(sil, cs, -1, 1, -1)
+    sil = cv2.morphologyEx(sil, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * PX_PER_MM + 1,) * 2))
+    cs, _ = cv2.findContours(sil, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    cs = sorted((c for c in cs if cv2.contourArea(c) > MIN_PART_MM2 * PX_PER_MM ** 2),
+                key=cv2.contourArea, reverse=True)
+
+    # the paper's colour, from a ring of mat around everything we found
+    near = cv2.dilate(sil, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (8 * PX_PER_MM + 1,) * 2))
+    ring = (near > 0) & (sil == 0) & (ignore == 0)
+    paper = np.median(lab[ring], 0) if ring.sum() > 100 else np.median(lab[(sil == 0) & (ignore == 0)], 0)
+
+    items = []
+    for k, c in enumerate(cs):
+        name = "part" if len(cs) == 1 else f"part_{k + 1}"
+        c = c.reshape(-1, 2).astype(float)
+        c = c[::max(1, PX_PER_MM // 2)]  # a point every 0.5 mm
+        one = np.zeros((H, W), np.uint8)
+        cv2.drawContours(one, [c.astype(np.int32).reshape(-1, 1, 2)], -1, 1, -1)
+        n = _contour_normals(c, one)
+        pts_mm = (c + 0.5) / PX_PER_MM
+        wall = _wall_widths(gray, pts_mm, n)
+        top = pts_mm + n * wall[:, None]
+        for i in range(len(top)):  # the mask sits a little outside the edge: snap to it
+            e, _ = _edge_along(gray, top[i], -n[i], -0.8, 0.8, prefer=0.0)
+            if e is not None:
+                top[i] = top[i] - n[i] * e
+        top = _smooth_closed(top)
+
+        top_px = (top * PX_PER_MM).astype(np.float32).reshape(-1, 1, 2)
+        poly = cv2.approxPolyDP(top_px, 0.1 * PX_PER_MM, True).reshape(-1, 2) / PX_PER_MM
+        face = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(face, [top_px.astype(np.int32)], 1)
+        rect = cv2.minAreaRect(top_px)
+        rw, rh = sorted(np.array(rect[1]) / PX_PER_MM, reverse=True)
+        x, y, bw, bh = cv2.boundingRect(top_px)
+
+        # holes: mat showing through, away from the edge
+        inner = cv2.erode(face, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.6 * PX_PER_MM) | 1,) * 2))
+        body0 = np.median(lab[inner > 0], 0)
+        contrast = float(np.linalg.norm((body0 - paper) * DE_W))
+        de = np.linalg.norm((lab - paper) * DE_W, axis=2)
+        see = ((de < min(HOLE_DE, 0.4 * contrast)) & (inner > 0)).astype(np.uint8)
+        see = cv2.morphologyEx(see, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        hcs, _ = cv2.findContours(see, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        body = np.median(lab[(inner > 0) & (see == 0)], 0)
+        holes, circles = [], []
+        for hc in sorted(hcs, key=cv2.contourArea, reverse=True):
+            a = cv2.contourArea(hc) / PX_PER_MM ** 2
+            if a < 1.0:
+                continue
+            hm = np.zeros((H, W), np.uint8)
+            cv2.drawContours(hm, [hc], -1, 1, -1)
+            band = (cv2.dilate(hm, np.ones((int(PX_PER_MM) * 2 + 1,) * 2, np.uint8)) > 0) & (hm == 0)
+            if np.linalg.norm((np.median(lab[band], 0) - body) * DE_W) > 0.5 * contrast:
+                continue  # paper-coloured artwork, not a hole: a hole sits in the part's own material
+            (hx, hy), hr = cv2.minEnclosingCircle(hc)
+            ctr = np.array([hx, hy]) / PX_PER_MM
+            req = math.sqrt(a / math.pi)
+            if a / (math.pi * (hr / PX_PER_MM) ** 2) > 0.8:  # round: fit it properly
+                try:
+                    circ = circle(gray, ctr, ctr + [req, 0])
+                    if circ["rms"] < 0.15 and circ["coverage"] > 0.6:
+                        circles.append(circ)
+                        continue
+                except ValueError:
+                    pass
+            hp = cv2.approxPolyDP(hc, 0.1 * PX_PER_MM, True).reshape(-1, 2)
+            holes.append(((hp + 0.5) / PX_PER_MM).round(3).tolist())
+
+        out = {"kind": "outline", "name": name, "auto": True,
+               "points": poly.round(3).tolist(), "holes": holes,
+               "bbox": [round(x / PX_PER_MM, 3), round(y / PX_PER_MM, 3), round(bw / PX_PER_MM, 3), round(bh / PX_PER_MM, 3)],
+               "min_rect": {"w": round(float(rw), 3), "h": round(float(rh), 3), "angle": round(rect[2], 2)},
+               "wall_mm": round(float(np.percentile(wall, 90)), 2)}
+        rr = _rounded_rect(top, ((rect[0][0] / PX_PER_MM, rect[0][1] / PX_PER_MM),
+                                 (rect[1][0] / PX_PER_MM, rect[1][1] / PX_PER_MM), rect[2]))
+        if rr:
+            out["min_rect"].update(w=rr["w"], h=rr["h"])
+            if "corner_radius" in rr:
+                out["corner_radius"] = rr["corner_radius"]
+        items.append(out)
+        for j, circ in enumerate(sorted(circles, key=lambda q: (q["center"][1], q["center"][0]))):
+            items.append({**circ, "name": f"{name}_hole_{j + 1}", "auto": True})
+    for i, m in enumerate(items):
+        m.setdefault("id", f"auto{i}")
+        m.setdefault("height", 0)
+    return items

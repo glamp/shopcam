@@ -26,6 +26,7 @@ class Measurements(BaseModel):
     todo: list[dict] = []
     items: list[dict] = []
     done: bool = False
+    note: str = ""
 
 
 def with_values(items: list[dict], calib: dict) -> list[dict]:
@@ -39,6 +40,25 @@ def with_values(items: list[dict], calib: dict) -> list[dict]:
             m["value"] = {"error": str(e)}
         out.append(m)
     return out
+
+
+def auto_fill(store: Store, snap_id: str) -> dict:
+    """Measure the parts on a mat photo automatically, once; the user confirms on the page."""
+    ms = store.measurements(snap_id)
+    if ms.get("auto"):
+        return ms
+    import cv2
+
+    from .measure import auto
+    c = store.calib(snap_id) or {}
+    bgr = cv2.imread(str(store.flat_path(snap_id)))
+    try:
+        found = auto(bgr, float(c.get("mat_scale", 1.0))) if bgr is not None else []
+    except Exception:
+        found = []
+    names = {m["name"] for m in ms["items"]}
+    items = ms["items"] + [m for m in found if m["name"] not in names]
+    return store.save_measurements(snap_id, {**ms, "items": items, "auto": True})
 
 
 class NotePatch(BaseModel):
@@ -144,7 +164,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         except SnapNotFound:
             raise HTTPException(404, "no such snap")
         c = calib_or_404(meta["id"])
-        ms = store.measurements(meta["id"])
+        ms = auto_fill(store, meta["id"])
         ms["items"] = with_values(ms["items"], c)
         return {"snap": meta, "calib": {k: v for k, v in c.items() if k != "H"}, "measurements": ms}
 
@@ -170,9 +190,20 @@ def create_app(store: Store | None = None) -> FastAPI:
     def save_measurements(snap_id: str, body: Measurements):
         c = calib_or_404(snap_id)
         items = [{k: v for k, v in m.items() if k != "value"} for m in body.items]
-        saved = store.save_measurements(snap_id, {"todo": body.todo, "items": items, "done": body.done})
+        saved = store.save_measurements(snap_id, {"todo": body.todo, "items": items, "done": body.done,
+                                                  "auto": True, "note": body.note})
         saved["items"] = with_values(saved["items"], c)
         return saved
+
+    @app.post("/api/snaps/{snap_id}/auto")
+    def redetect(snap_id: str):
+        """Run the automatic measuring again; returns what it finds (doesn't save)."""
+        import cv2
+
+        from .measure import auto
+        c = calib_or_404(snap_id)
+        found = auto(cv2.imread(str(store.flat_path(snap_id))), float(c.get("mat_scale", 1.0)))
+        return {"items": with_values(found, c)}
 
     @app.get("/snaps/{snap_id}/flat.jpg")
     def flat(snap_id: str):

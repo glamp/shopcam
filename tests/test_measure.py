@@ -91,14 +91,18 @@ def test_mcp_request_measurements_waits_for_send(store, photo_jpg, monkeypatch):
     monkeypatch.setattr(mcp_server.subprocess, "run", lambda args, **k: opened.append(args))
 
     async def user():
-        await asyncio.sleep(0.5)
-        ms = store.measurements(sid)
+        for _ in range(100):
+            await asyncio.sleep(0.2)
+            ms = store.measurements(sid)
+            if ms["todo"]:
+                break
         assert [t["name"] for t in ms["todo"]] == ["plate_width", "hole_dia"]
+        assert {m["name"] for m in ms["items"]} == {"part", "part_hole_1"}  # measured before the page opens
         x, y, w, h = synth.PLATE
         g = cv2.imread(str(store.flat_path(sid)), cv2.IMREAD_GRAYSCALE)
         from shopcam import measure
         d = measure.distance(g, (x + .5, y + 9), (x + w - .5, y + 9))
-        store.save_measurements(sid, {"todo": ms["todo"], "items": [{"id": "a", "name": "plate_width", **d}], "done": True})
+        store.save_measurements(sid, {**ms, "items": ms["items"] + [{"id": "a", "name": "plate_width", **d}], "done": True})
 
     async def run():
         t = asyncio.create_task(user())
@@ -108,6 +112,7 @@ def test_mcp_request_measurements_waits_for_send(store, photo_jpg, monkeypatch):
 
     text = asyncio.run(run())[0]
     assert "plate_width: 60.0" in text and "not measured: hole_dia" in text
+    assert "part: outline 60.0" in text and "part_hole_1: ⌀ 12.0" in text
     assert opened and opened[0][-1].endswith(f"/measure/{sid}")
     assert "measurable with request_measurements" in mcp_server._describe(store.get(sid))
 
@@ -130,3 +135,40 @@ def test_get_outline_is_cad_ready(store, photo_jpg):
     pts = np.array(j["outer"])
     assert pts.min(0) == pytest.approx([0, 0], abs=1e-6)
     assert j["size"] == pytest.approx([w, h], abs=0.15) and len(j["holes"]) == 1
+
+
+def test_auto_measures_the_part_without_clicks(store, photo_jpg):
+    from shopcam import measure
+    meta = store.add(photo_jpg, "mat.jpg", pending=False)
+    items = measure.auto(cv2.imread(str(store.flat_path(meta["id"]))))
+    by = {m["name"]: m for m in items}
+    assert set(by) == {"part", "part_hole_1"}  # the mat's own printing is not a part
+    x, y, w, h = synth.PLATE
+    cx, cy, r = synth.HOLE
+    part = by["part"]
+    assert part["min_rect"]["w"] == pytest.approx(w, abs=0.15) and part["min_rect"]["h"] == pytest.approx(h, abs=0.15)
+    assert part["corner_radius"] < 0.5 and part["wall_mm"] == 0
+    hole = by["part_hole_1"]
+    assert hole["diameter"] == pytest.approx(2 * r, abs=0.1)
+    assert hole["center"] == pytest.approx([cx, cy], abs=0.1)
+
+
+def test_empty_mat_finds_nothing(store, monkeypatch):
+    from shopcam import measure
+    monkeypatch.setattr(synth, "PLATE", (0, 0, 0, 0))  # a dot outside the white field
+    monkeypatch.setattr(synth, "HOLE", (0, 0, 0))
+    img = synth.photo()
+    meta = store.add(cv2.imencode(".jpg", img)[1].tobytes(), "mat.jpg", pending=False)
+    assert measure.auto(cv2.imread(str(store.flat_path(meta["id"])))) == []
+
+
+def test_page_load_fills_in_auto_measurements_once(store, photo_jpg):
+    meta = store.add(photo_jpg, "mat.jpg", pending=False)
+    c = TestClient(create_app(store))
+    st = c.get(f"/api/snaps/{meta['id']}/measure").json()["measurements"]
+    assert st["auto"] and [m["name"] for m in st["items"]] == ["part", "part_hole_1"]
+    assert st["items"][0]["value"]["min_rect_mm"][0] == pytest.approx(60, abs=0.15)
+    # the user deletes one; reloading doesn't bring it back
+    c.put(f"/api/snaps/{meta['id']}/measurements", json={"items": st["items"][:1]})
+    again = c.get(f"/api/snaps/{meta['id']}/measure").json()["measurements"]
+    assert [m["name"] for m in again["items"]] == ["part"]

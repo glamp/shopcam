@@ -128,12 +128,13 @@ class Store:
         try:
             return json.loads(f.read_text())
         except FileNotFoundError:
-            return {"todo": [], "items": [], "done": False}
+            return {"todo": [], "items": [], "done": False, "auto": False, "note": ""}
 
     def save_measurements(self, snap_id: str, data: dict) -> dict:
         d = self.snaps_dir / self.get(snap_id)["id"]
         data = {"todo": data.get("todo", []), "items": data.get("items", []),
-                "done": bool(data.get("done")), "updated": time.time()}
+                "done": bool(data.get("done")), "auto": bool(data.get("auto")),
+                "note": str(data.get("note") or ""), "updated": time.time()}
         tmp = d / "measurements.json.tmp"
         tmp.write_text(json.dumps(data, indent=2))
         tmp.replace(d / "measurements.json")

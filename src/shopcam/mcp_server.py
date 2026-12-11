@@ -21,10 +21,11 @@ Need the user to show you something → request_photo("what to shoot"): it
 pushes a notification to their phone and returns the photo once taken.
 Need detail (a gap, a thread, a label) → get_image_crop on that region.
 Notes come from iOS dictation, so expect speech-to-text slips.
-Need real dimensions (mm) → request_measurements(items=[...]): the part goes
-on the printed shopcam mat, the user marks it up on their Mac, and you get
-named values back (0.05 mm/px; edges snap). id="new" asks for the photo too.
-Outlines for build123d/OpenSCAD → get_outline.
+Need real dimensions (mm) → request_measurements(): the part goes on the
+printed shopcam mat and is measured automatically (outline, size, corner
+radius, holes; 0.05 mm/px); the user checks it on their Mac and sends it.
+No item list needed; add items only for extra features you need by name.
+id="new" asks for the photo too. Outlines for build123d/OpenSCAD → get_outline.
 """
 
 mcp = MCPServer("shopcam", instructions=INSTRUCTIONS)
@@ -321,10 +322,25 @@ def _summary(snap_id: str) -> str:
                          f"(circle fit rms {m.get('rms', 0):.3f} mm{at})")
         elif m["kind"] == "outline":
             w, hh = v["min_rect_mm"]
-            lines.append(f"  {m['name']}: outline {w:.2f} × {hh:.2f} mm (min. rectangle), "
+            r = f", corner radius {v['corner_radius_mm']:.1f} mm" if v.get("corner_radius_mm") else ""
+            lines.append(f"  {m['name']}: outline {w:.2f} × {hh:.2f} mm{r}, "
                          f"{v['points']} points, {v['holes']} hole(s){at}; get_outline for the polygon")
+            if v.get("raised"):
+                lines.append(f"    ({m['name']} is raised: its side wall shows, so this is its top face, which "
+                             f"reads ~{100 * 4 / cam['height_mm']:.1f}% big per 4 mm of thickness. Ask the "
+                             "user for the thickness, or have them set h on the page.)")
         elif m["kind"] == "angle":
             lines.append(f"  {m['name']}: {v['deg']:.1f}°")
+        elif m["kind"] == "note":
+            x, y = m["point"]
+            lines.append(f"  note pinned at ({x:.1f}, {y:.1f}): {m.get('note', '')}")
+            continue
+        if m.get("edited"):
+            lines[-1] += " (adjusted by hand)"
+        if m.get("note"):
+            lines.append(f"    note: {m['note']}")
+    if ms.get("note"):
+        lines.append(f"  note from the user: {ms['note']}")
     missing = [t if isinstance(t, str) else t["name"] for t in ms["todo"]]
     missing = [n for n in missing if n not in {m["name"] for m in items}]
     if missing:
@@ -337,11 +353,16 @@ def _summary(snap_id: str) -> str:
 @mcp.tool()
 async def request_measurements(id: str = "latest", items: list[str] | None = None,
                                timeout_s: int = 900) -> list:
-    """Have the user measure a part photographed on the shopcam mat.
+    """Measure a part photographed on the shopcam mat.
 
-    Opens the measuring page on their Mac with `items` as a checklist (short
-    snake_case names, e.g. ["foot_length", "foot_width", "pin_hole"]); they
-    click edges, holes and outlines, then Send. Returns the values in mm.
+    Every part on the mat is measured automatically: outline (top face), size,
+    corner radius, round holes (diameter + centre). The measuring page opens on
+    the user's Mac with that filled in; they check it, fix or add anything, and
+    Send. Returns the values in mm.
+
+    items: optional extra things you need by name (short snake_case, e.g.
+    ["slot_width", "boss_dia"]): they show as a checklist for the user to
+    click. Leave it out for the automatic measurements alone.
 
     id: a snap id, "latest", or "new" to first ask their phone for a photo of
     the part on the mat.
@@ -368,7 +389,9 @@ async def request_measurements(id: str = "latest", items: list[str] | None = Non
     for n in items or []:
         if n not in names:
             names.append(n)
-    store().save_measurements(snap_id, {"todo": [{"name": n} for n in names], "items": ms["items"], "done": False})
+    from .server import auto_fill
+    ms = await asyncio.to_thread(auto_fill, store(), snap_id)
+    store().save_measurements(snap_id, {**ms, "todo": [{"name": n} for n in names], "done": False})
     url = f"{ui_base()}/measure/{snap_id}"
     try:
         subprocess.run(["open", url], check=True, capture_output=True, timeout=10)
