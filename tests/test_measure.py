@@ -37,6 +37,27 @@ def test_mat_geometry_and_pdf(tmp_path):
         assert p.read_bytes().startswith(b"%PDF")
 
 
+def test_mat_v2_clears_printer_margins():
+    # Printers commonly leave ~12.7 mm unprinted at the top and bottom; v1's rows
+    # sat 10.7 mm in and came out clipped.
+    w, h = mat.LAYOUTS[2].frame
+    for pw, ph in mat.PAPERS.values():
+        assert min(pw - w, ph - h) / 2 >= 17
+    assert not set(mat.LAYOUTS[1].ids) & set(mat.LAYOUTS[2].ids)
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_either_mat_is_recognised(version):
+    lay = mat.LAYOUTS[version]
+    page = np.array(mat.render("letter", 150, lay).convert("L"))
+    page = cv2.copyMakeBorder(page, 100, 100, 100, 100, cv2.BORDER_CONSTANT, value=255)
+    cal = mat.calibrate(page)
+    assert cal.layout == lay and cal.markers == 38 and cal.rms_mm < 0.1
+    assert cal.to_json()["mat"] == version
+    assert mat.layout_of(cal.to_json()) == lay
+    assert mat.layout_of({"version": 1}) == mat.LAYOUTS[1]  # calib.json from before v2
+
+
 def test_mat_photo_is_calibrated_on_upload(store, photo_jpg):
     meta = store.add(photo_jpg, "mat.jpg", pending=False)
     assert meta["mat"]["markers"] >= 30 and meta["mat"]["rms_mm"] < 0.1

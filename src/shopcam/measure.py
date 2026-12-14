@@ -113,9 +113,12 @@ def circle(gray, center, rim, rays: int = 180) -> dict:
             "coverage": round(len(pts) / rays, 2)}
 
 
-def outline(gray, inside, tolerance_mm: float = 0.1) -> dict:
-    """Contour of the part containing `inside`: the region that differs from the white mat."""
-    fx0, fy0, fx1, fy1 = [v * PX_PER_MM for v in FIELD]
+def outline(gray, inside, tolerance_mm: float = 0.1, field=FIELD) -> dict:
+    """Contour of the part containing `inside`: the region that differs from the white mat.
+
+    `field` is the white field in mm (calib.json's field_mm).
+    """
+    fx0, fy0, fx1, fy1 = [v * PX_PER_MM for v in field]
     roi = gray[int(fy0):int(fy1), int(fx0):int(fx1)]
     blur = cv2.GaussianBlur(roi, (0, 0), 1.5)
     t, _ = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -202,14 +205,16 @@ DE_W = np.array([0.3, 1.5, 1.5], np.float32)  # Lab weights: lighting moves L, s
 
 
 @lru_cache(maxsize=4)
-def _ink(shape: tuple[int, int], mat_scale: float) -> np.ndarray:
+def _ink(shape: tuple[int, int], mat_scale: float, version: int = mat.LAYOUT.version) -> np.ndarray:
     """The mat's own printing (markers, text, scale bar), any paper size, grown by 1 mm."""
     H, W = shape
+    lay = mat.LAYOUTS[version]
+    fw, fh = lay.frame
     ink = np.zeros((H, W), np.uint8)
     for paper, (pw, ph) in mat.PAPERS.items():
-        pg = np.array(mat.render(paper, PX_PER_MM * 25.4 / mat_scale).convert("L"))
-        ox = round((pw - mat.FRAME_W) / 2 * PX_PER_MM)
-        oy = round((ph - mat.FRAME_H) / 2 * PX_PER_MM)
+        pg = np.array(mat.render(paper, PX_PER_MM * 25.4 / mat_scale, lay).convert("L"))
+        ox = round((pw - fw) / 2 * PX_PER_MM)
+        oy = round((ph - fh) / 2 * PX_PER_MM)
         crop = pg[oy:oy + H, ox:ox + W] < 128
         ink[:crop.shape[0], :crop.shape[1]] |= crop.astype(np.uint8)
     return cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * PX_PER_MM + 1,) * 2))
@@ -320,15 +325,15 @@ def _rounded_rect(pts: np.ndarray, rect) -> dict | None:
     return out
 
 
-def auto(bgr: np.ndarray, mat_scale: float = 1.0) -> list[dict]:
+def auto(bgr: np.ndarray, mat_scale: float = 1.0, lay: "mat.Layout" = mat.LAYOUT) -> list[dict]:
     """Every part in the white field, measured: outline (top face), size, corner radius, holes.
 
     Returns measurement items (the same shapes the measuring page makes), named
     part / part_hole_1 ... (part_2, part_2_hole_1 ... when there's more than one).
     """
     H, W = bgr.shape[:2]
-    fx0, fy0, fx1, fy1 = [int(round(v * mat_scale * PX_PER_MM)) for v in FIELD]
-    ignore = _ink((H, W), mat_scale).copy()
+    fx0, fy0, fx1, fy1 = [int(round(v * mat_scale * PX_PER_MM)) for v in lay.field]
+    ignore = _ink((H, W), mat_scale, lay.version).copy()
     outside = np.ones((H, W), np.uint8)
     outside[fy0:fy1, fx0:fx1] = 0
     ignore |= outside

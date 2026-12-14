@@ -49,11 +49,12 @@ def auto_fill(store: Store, snap_id: str) -> dict:
         return ms
     import cv2
 
+    from .mat import layout_of
     from .measure import auto
     c = store.calib(snap_id) or {}
     bgr = cv2.imread(str(store.flat_path(snap_id)))
     try:
-        found = auto(bgr, float(c.get("mat_scale", 1.0))) if bgr is not None else []
+        found = auto(bgr, float(c.get("mat_scale", 1.0)), layout_of(c)) if bgr is not None else []
     except Exception:
         found = []
     names = {m["name"] for m in ms["items"]}
@@ -171,7 +172,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.post("/api/snaps/{snap_id}/fit")
     def fit(snap_id: str, body: Fit):
         from . import measure
-        calib_or_404(snap_id)
+        c = calib_or_404(snap_id)
         g, p = gray(snap_id), body.points
         try:
             if body.kind == "distance" and len(p) == 2:
@@ -179,7 +180,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             if body.kind == "circle" and len(p) == 2:
                 return measure.circle(g, p[0], p[1])
             if body.kind == "outline" and len(p) == 1:
-                return measure.outline(g, p[0])
+                return measure.outline(g, p[0], field=c.get("field_mm") or measure.FIELD)
             if body.kind == "angle" and len(p) == 3:
                 return {"kind": "angle", "p1": p[0], "vertex": p[1], "p2": p[2]}
         except ValueError as e:
@@ -200,9 +201,10 @@ def create_app(store: Store | None = None) -> FastAPI:
         """Run the automatic measuring again; returns what it finds (doesn't save)."""
         import cv2
 
+        from .mat import layout_of
         from .measure import auto
         c = calib_or_404(snap_id)
-        found = auto(cv2.imread(str(store.flat_path(snap_id))), float(c.get("mat_scale", 1.0)))
+        found = auto(cv2.imread(str(store.flat_path(snap_id))), float(c.get("mat_scale", 1.0)), layout_of(c))
         return {"items": with_values(found, c)}
 
     @app.get("/snaps/{snap_id}/flat.jpg")
