@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shopcam copy stand: print it and put it together</title>
+<meta name="description" content="A 3D-printed copy stand that holds an iPhone 250 mm over the shopcam mat, in the same place every time. Print files for a Bambu P1S and step-by-step assembly with a 3D model.">
+<meta property="og:title" content="shopcam copy stand">
+<meta property="og:description" content="Hold your phone over the shopcam mat in the same spot every time.">
+<link rel="icon" href="../icon-tape.png">
+<style>
+  :root {
+    --hole: #3f2c1a; --hole-rim: #6b4e31;
+    --ink: #17181a; --steel-hi: #e9ebed; --steel-lo: #b3b8bd;
+    --amber: #ffa40a; --amber-dk: #d98a00;
+    --panel: #1d1e20; --panel2: #26272a; --line: #3a3b3f; --fg: #eeece8; --dim: #a19d95;
+    --paper: #fafaf6; --grid1: #e6eef3; --grid5: #c6dae7;
+    --lcd: #b7c29f; --lcd-ink: #1f2618;
+    --cond: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html { background: #8f6d49; }
+  body {
+    margin: 0; color: var(--fg); font: 17px/1.55 -apple-system, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(circle at 13px 13px, var(--hole) 0 3.4px, var(--hole-rim) 3.9px, transparent 4.8px) 0 0 / 26px 26px,
+      linear-gradient(180deg, #98754e, #86643f);
+    background-attachment: scroll, fixed;
+  }
+  a { color: inherit; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+  .label { font: 600 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+  .card { background: var(--panel); border-radius: 8px; box-shadow: inset 0 1px 0 #ffffff12, 0 10px 28px #0006; }
+  .scale { height: 12px; background:
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 40px) 0 0 / 100% 100%,
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 20px) 0 4px / 100% 8px no-repeat,
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 4px) 0 8px / 100% 4px no-repeat; opacity: .7; }
+  .plate { position: relative; display: flex; align-items: center; gap: 14px; margin-top: 18px; padding: 12px 18px 24px; border-radius: 8px;
+           color: #3a3e43; box-shadow: 0 8px 20px #0004, inset 0 1px 0 #fff; text-decoration: none;
+           background: repeating-linear-gradient(90deg, #ffffff0d 0 1px, transparent 1px 3px), linear-gradient(180deg, var(--steel-hi), var(--steel-lo)); }
+  .plate img { width: 40px; height: 40px; border-radius: 9px; }
+  .plate b { display: block; font: 800 26px/1 var(--cond); letter-spacing: .06em; }
+  .plate small { display: block; margin-top: 4px; font: 600 10px/1 var(--mono); letter-spacing: .14em; color: #61666c; }
+  .plate nav { margin-left: auto; display: flex; gap: 22px; }
+  .plate nav a { text-decoration: none; font: 600 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: #4a4f55; }
+  .plate nav a:hover { color: #000; }
+  .plate .scale { position: absolute; left: 14px; right: 14px; bottom: 5px; color: #3a3e43; }
+
+  .intro { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: end; justify-content: space-between; margin: 34px 0 16px; color: #f3ead6; text-shadow: 0 1px 3px #0007; }
+  h1 { margin: 0; font: 800 clamp(36px, 5.4vw, 56px)/.98 var(--cond); letter-spacing: .01em; text-transform: uppercase; }
+  .intro p { margin: 8px 0 0; max-width: 36em; font-size: 18px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 20px; border-radius: 6px; text-decoration: none; font: 700 16px system-ui, sans-serif; border: 0; cursor: pointer; color: var(--fg); }
+  .btn.pri { background: var(--amber); color: #241500; } .btn.pri:hover { background: var(--amber-dk); }
+  .btn.sec { background: var(--panel2); box-shadow: inset 0 0 0 1px var(--line); }
+  .btn:disabled { opacity: .35; cursor: default; }
+  .btn:focus-visible, .dots button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+
+  .bench { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); overflow: hidden; height: min(680px, calc(100vh - 140px)); min-height: 520px; }
+  .view { position: relative; color: var(--ink);
+    background:
+      linear-gradient(var(--grid5) 1px, transparent 1px) 0 0 / 25px 25px,
+      linear-gradient(90deg, var(--grid5) 1px, transparent 1px) 0 0 / 25px 25px,
+      linear-gradient(var(--grid1) 1px, transparent 1px) 0 0 / 5px 5px,
+      linear-gradient(90deg, var(--grid1) 1px, transparent 1px) 0 0 / 5px 5px,
+      var(--paper); }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #tags span { position: absolute; transform: translate(-50%, -50%); font: 700 12px/1 var(--mono); letter-spacing: .04em; background: var(--amber); color: #241500;
+               padding: 5px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; box-shadow: 0 2px 6px #0003; transition: opacity .15s; }
+  #tags span.hw { background: var(--ink); color: var(--paper); }
+  #tags.off span { opacity: 0; }
+  #status { position: absolute; inset: 0; display: grid; place-items: center; font: 600 13px var(--mono); color: #5d6670; }
+  .hint { position: absolute; left: 14px; bottom: 12px; font: 600 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: #5d6670; pointer-events: none; }
+  .side { display: flex; flex-direction: column; border-left: 1px solid var(--line); min-height: 0; }
+  .dots { display: flex; flex-wrap: wrap; gap: 6px; padding: 16px 20px 14px; border-bottom: 1px solid var(--line); }
+  .dots button { width: 44px; height: 40px; border-radius: 4px; border: 0; cursor: pointer; font: 700 14px var(--mono); color: var(--lcd-ink); background: #3a3b3f; color: #cfcbc3; }
+  .dots button[aria-current] { background: var(--lcd); color: var(--lcd-ink); box-shadow: inset 0 0 0 2px #0e0f10; }
+  .steps { flex: 1; overflow-y: auto; padding: 18px 22px; color: #cfcbc3; font-size: 16px; }
+  .steps .label { color: var(--amber); }
+  h2 { margin: 8px 0 4px; font: 800 30px/1.02 var(--cond); letter-spacing: .03em; text-transform: uppercase; color: var(--fg); }
+  .steps ol, .steps ul { padding-left: 1.25em; margin: 12px 0; }
+  .steps li { margin: 7px 0; }
+  .steps b { color: var(--fg); }
+  .tip { margin: 16px 0 4px; padding: 10px 14px; border-radius: 6px; background: var(--panel2); box-shadow: inset 0 0 0 1px var(--line); font-size: 15px; }
+  .tip b { color: var(--amber); }
+  .steps table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 15px; }
+  .steps td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .steps td:first-child { color: var(--fg); font-weight: 600; white-space: nowrap; }
+  .nav { display: flex; gap: 10px; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
+  .nav .btn { flex: 1; }
+
+  section { margin-top: 56px; }
+  .sec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 16px; color: #f3ead6; text-shadow: 0 1px 3px #0007; }
+  .sec-h h2 { margin: 0; font-size: 30px; color: #f3ead6; }
+  .files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .file { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+  .file h3 { margin: 0; font: 800 22px/1.05 var(--cond); text-transform: uppercase; letter-spacing: .03em; }
+  .file p { margin: 0; color: #cfcbc3; font-size: 15.5px; flex: 1; }
+  .file .lcd { align-self: start; padding: 6px 10px; border-radius: 3px; font: 600 12px/1 var(--mono); letter-spacing: .06em; color: var(--lcd-ink); background: var(--lcd); box-shadow: inset 0 0 0 2px #0e0f10; }
+
+  footer { margin: 60px 0 40px; }
+  footer .plate { margin: 0; }
+
+  @media (max-width: 860px) {
+    .plate nav { display: none; }
+    .bench { display: block; height: auto; }
+    .view { height: 56vh; min-height: 320px; }
+    .side { border-left: 0; border-top: 1px solid var(--line); }
+    .steps { overflow: visible; }
+    .files { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { #tags span { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="plate">
+  <img src="../icon-tape.png" width="40" height="40" alt="">
+  <div><b>SHOPCAM</b><small>COPY STAND · MOD. SC-1S</small></div>
+  <nav><a href="../">shopcam</a><a href="#build">Assembly</a><a href="#files">Files</a><a href="https://github.com/glamp/shopcam">GitHub</a></nav>
+  <div class="scale"></div>
+</header>
+
+<div class="intro">
+  <div>
+    <h1>The copy stand</h1>
+    <p>Holds an iPhone 250 mm over the mat, in the same place every time. Five printed parts, four M3 screws and four nuts. About 8 hours to print and 20 minutes to put together.</p>
+  </div>
+  <div class="btns">
+    <a class="btn pri" href="shopcam-stand-p1s.3mf" download>Print files · P1S</a>
+    <a class="btn sec" href="../shopcam-mat-letter.pdf" download>Mat · Letter</a>
+  </div>
+</div>
+
+<div class="bench card" id="build">
+  <div class="view">
+    <canvas id="c" aria-label="3D model of the current assembly step"></canvas>
+    <div id="tags"></div>
+    <div id="status">Loading the model…</div>
+    <div class="hint">Drag to turn · scroll or pinch to zoom</div>
+  </div>
+  <div class="side">
+    <div class="dots" id="dots"></div>
+    <div class="steps" id="steps"></div>
+    <div class="nav">
+      <button class="btn sec" id="prev">Back</button>
+      <button class="btn pri" id="next">Next</button>
+    </div>
+  </div>
+</div>
+
+<section id="files">
+  <div class="sec-h"><h2>Files</h2><span class="label">PLA · no supports</span></div>
+  <div class="files">
+    <div class="file card">
+      <span class="lcd">4 PLATES · 8 H · 395 G</span>
+      <h3>Print project</h3>
+      <p>A Bambu Studio project, sliced for a P1S on the textured PEI plate: 0.2 mm layers, 3 walls, 15% infill. The base prints as two halves and the post lies diagonally, so every part fits a 256 mm bed.</p>
+      <a class="btn pri" href="shopcam-stand-p1s.3mf" download>shopcam-stand-p1s.3mf</a>
+    </div>
+    <div class="file card">
+      <span class="lcd">LETTER · A4</span>
+      <h3>The mat</h3>
+      <p>Print it at 100% / actual size and check the black bar reads 100.0 mm. The stand's pocket takes a whole Letter sheet. Glue it in; don't tape over the markers.</p>
+      <div class="btns"><a class="btn pri" href="../shopcam-mat-letter.pdf" download>Letter</a><a class="btn sec" href="../shopcam-mat-a4.pdf" download>A4</a></div>
+    </div>
+    <div class="file card">
+      <span class="lcd">4 + 4</span>
+      <h3>Hardware</h3>
+      <p>Four M3 × 18 screws and four M3 hex nuts. Two screws lock the post into its sockets, two hold the phone tray to the arm. Plus super glue for the base and spray adhesive or a glue stick for the paper.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <a class="plate" href="../">
+    <img src="../icon-tape.png" width="40" height="40" alt="">
+    <span class="label" style="flex:1;text-align:center;font-size:12px">Back to shopcam</span>
+    <span class="scale"></span>
+  </a>
+</footer>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const PAPER = [215.9, 279.4];
+const COLORS = {base_front: 0xb9c1ca, base_back: 0x9aa4af, post: 0xe8a33d, arm: 0x2f6fa8, tray: 0x4f93cf, phone: 0x23272d};
+const NAMES = {base_front: 'Base, front', base_back: 'Base, back', post: 'Post', arm: 'Arm', tray: 'Phone tray', phone: 'Phone'};
+
+// Each step: parts shown, the new ones and where they come in from (mm, model axes, z up),
+// hardware shown, camera [position, target] in three.js axes (y up).
+const STEPS = [
+  {t: 'What you need', show: ['base_front', 'base_back', 'post', 'arm', 'tray'], add: [], hw: [], spread: true,
+   cam: [[760, 600, 760], [0, 170, 0]],
+   html: `<table>
+<tr><td>Printed parts</td><td>Base front and back halves, post, arm, phone tray</td></tr>
+<tr><td>4 × M3 × 18</td><td>Screws. Two lock the post, two hold the tray.</td></tr>
+<tr><td>4 × M3 nut</td><td>Standard hex nuts, 5.5 mm across the flats</td></tr>
+<tr><td>The mat</td><td>A fresh Letter print at 100%</td></tr>
+<tr><td>Glue</td><td>Super glue for the base; spray adhesive or glue stick for the paper</td></tr>
+<tr><td>Driver</td><td>To fit your screw heads, usually a 2.5 mm hex key</td></tr>
+</table>
+<div class="tip"><b>Nuts</b> drop into slots and pockets shaped to hold them, so they can't spin. You only turn the screw.</div>`},
+  {t: 'Join the base', show: ['base_front', 'base_back'], add: ['base_front'], from: {base_front: [0, -90, 0]}, hw: [],
+   cam: [[260, 420, 380], [0, 0, 0]],
+   html: `<ol>
+<li>Lay the back half (the one with the square socket) flat on the table.</li>
+<li>Slide the front half's three dovetails into the back half's slots and push down until the joint is flush.</li>
+<li>Take it apart, run a thin bead of super glue along the joint faces, and push it back together on a flat table.</li>
+<li>Hold the seam flat for a minute. Wipe off any glue in the paper pocket.</li>
+</ol>
+<div class="tip"><b>Keep it flat.</b> The paper lies right over this seam, so glue it on the flattest surface you have.</div>`},
+  {t: 'Glue the mat in', show: ['base_front', 'base_back'], add: [], paper: true, paperIn: true, hw: [],
+   cam: [[0, 470, 300], [0, 0, 0]],
+   html: `<ol>
+<li>Print the mat at 100% (“Actual size”), not “Fit to page”. Check the 100 mm bar with a ruler or calipers.</li>
+<li>Don't trim it. The pocket is cut for a whole Letter sheet.</li>
+<li>Coat the pocket floor with spray adhesive or glue stick, right to the edges.</li>
+<li>Set one short edge into the pocket, lower the rest, and smooth it from the middle out.</li>
+</ol>
+<div class="tip"><b>No tape on the markers.</b> Shiny tape causes glare and the camera misses markers. The paper sits below the rim, held by the glue alone.</div>`},
+  {t: 'Post into the base', show: ['base_front', 'base_back', 'post'], add: ['post'], from: {post: [0, 0, 160]}, paper: true,
+   hw: [['nut', 'base_nut', [0, 0, 45]], ['screwY', 'base_screw', [0, 45, 0]]],
+   cam: [[-560, 360, -820], [-56, 120, -160]],
+   html: `<ol>
+<li>Push the post into the base socket until it bottoms out. The wide face (30 mm) runs side to side; either end can go down.</li>
+<li>Drop a nut into the slot on top of the socket. It falls to the screw hole.</li>
+<li>From the back, thread a screw through the hole and into the nut.</li>
+<li>Tighten until the screw pushes the post against the front wall and the post won't rock. Snug, not cranked.</li>
+</ol>
+<div class="tip"><b>Don't skip this screw.</b> The socket is 0.4 mm wider than the post so it slides in. Without the screw, that gap lets the post lean and the phone sags.</div>`},
+  {t: 'Arm onto the post', show: ['base_front', 'base_back', 'post', 'arm'], add: ['arm'], from: {arm: [0, 0, 130]}, paper: true,
+   hw: [['nut', 'arm_nut', [0, 0, 50]], ['screwY', 'arm_screw', [0, 45, 0]]],
+   cam: [[-620, 520, -700], [-56, 230, -100]],
+   html: `<ol>
+<li>Lower the arm's socket over the top of the post, with the arm pointing out over the mat, until the post hits the socket's ceiling.</li>
+<li>Drop a nut into the slot on top of the arm's socket.</li>
+<li>From the back, thread a screw into it and tighten it like the first one.</li>
+</ol>
+<div class="tip"><b>Check it's square.</b> From above, the arm should point straight at the middle of the mat. If it's twisted, loosen the screw, straighten it and tighten again.</div>`},
+  {t: 'Screw on the tray', show: ['base_front', 'base_back', 'post', 'arm', 'tray'], add: ['tray'], from: {tray: [0, -110, 0]}, paper: true,
+   hw: [['nutUp', 'j0', [0, 0, -40]], ['nutUp', 'j1', [0, 0, -40]], ['screwZ', 'js0', [0, 0, 45]], ['screwZ', 'js1', [0, 0, 45]]],
+   cam: [[480, 600, 420], [-40, 240, -40]],
+   html: `<ol>
+<li>Press a nut into each of the two hex pockets under the tray's tab. A piece of tape over them keeps them in while you work.</li>
+<li>Slide the tab under the end of the arm, rails facing up, all the way back so the holes line up.</li>
+<li>Drop a screw into each hole on top of the arm and tighten into the nuts. The heads sink into counterbores.</li>
+</ol>
+<div class="tip"><b>Which way round.</b> The long rail runs along the tray's edge right under the arm. The short rail is on the side, next to the square hole.</div>`},
+  {t: 'Put the phone in', show: ['base_front', 'base_back', 'post', 'arm', 'tray', 'phone'], add: ['phone'], from: {phone: [0, -60, 90]}, paper: true, hw: [],
+   cam: [[480, 700, 320], [-20, 220, 0]],
+   html: `<ol>
+<li>Lay the phone on the tray screen up, top edge toward the post.</li>
+<li>Slide it into the far corner, against the long rail and the short side rail. The camera sits over the square hole.</li>
+<li>Shoot at 1×. The lens is 250 mm above the paper.</li>
+</ol>
+<div class="tip"><b>Same spot every time.</b> The corner is the reference: pushed into it, the camera comes back to the same place over the mat.</div>`},
+  {t: 'Check the framing', show: ['base_front', 'base_back', 'post', 'arm', 'tray', 'phone'], add: [], paper: true, fov: true, hw: [],
+   cam: [[620, 520, 620], [0, 120, 0]],
+   html: `<p>Take a photo of the empty mat. Every marker should be in the picture, with paper showing all round.</p>
+<ul>
+<li><b>Shifted toward the post, or the phone looks tipped:</b> the post is leaning. Tighten both socket screws a little more.</li>
+<li><b>Shifted sideways:</b> the arm is twisted on the post. Straighten it (step 4).</li>
+<li><b>Edge markers cut off:</b> make sure the camera is at 1×, not 0.5×.</li>
+</ul>
+<div class="tip"><b>It doesn't need to be perfect.</b> shopcam works out the camera's height and tilt from the markers in every photo, so a small lean doesn't change your measurements.</div>`},
+];
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const stepsEl = document.getElementById('steps'), dots = document.getElementById('dots');
+stepsEl.innerHTML = STEPS.map((s, i) => `<div id="s${i}" hidden><div class="label">${i ? 'Step ' + i + ' of ' + (STEPS.length - 1) : 'Before you start'}</div><h2>${esc(s.t)}</h2>${s.html}</div>`).join('');
+dots.innerHTML = STEPS.map((s, i) => `<button id="d${i}" aria-label="${esc(s.t)}">${i || '—'}</button>`).join('');
+
+const canvas = document.getElementById('c'), tags = document.getElementById('tags'), status = document.getElementById('status');
+let step = 0, t = 1, HW = null, paper = null, fov = null;
+const meshes = {}, hwMeshes = [];
+
+function setText(i) {
+  STEPS.forEach((_, j) => {
+    document.getElementById('s' + j).hidden = j !== i;
+    const d = document.getElementById('d' + j);
+    if (j === i) d.setAttribute('aria-current', 'step'); else d.removeAttribute('aria-current');
+  });
+  document.getElementById('prev').disabled = i === 0;
+  const nx = document.getElementById('next');
+  nx.disabled = i === STEPS.length - 1;
+  nx.textContent = i === 0 ? 'Start' : 'Next';
+}
+
+if (!window.THREE) {
+  status.textContent = 'The 3D model needs WebGL; the steps still work.';
+}
+
+const ready = !!window.THREE;
+const renderer = ready && new THREE.WebGLRenderer({canvas, antialias: true, alpha: true});
+const scene = ready && new THREE.Scene();
+const camera = ready && new THREE.PerspectiveCamera(35, 1, 1, 5000);
+const controls = ready && new THREE.OrbitControls(camera, canvas);
+const model = ready && new THREE.Group();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function tag(text, cls) { const s = document.createElement('span'); s.textContent = text; if (cls) s.className = cls; tags.appendChild(s); return s; }
+
+let steel;
+function screw() {
+  const g = new THREE.Group();
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.75, 3, 24), steel);
+  head.rotation.x = Math.PI / 2; head.position.z = 1.5;
+  const shank = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 18, 16), steel);
+  shank.rotation.x = Math.PI / 2; shank.position.z = -9;
+  g.add(head, shank); return g;
+}
+function nut() {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(3.18, 3.18, 2.4, 6), steel);
+  m.rotation.x = Math.PI / 2; const g = new THREE.Group(); g.add(m); return g;
+}
+function hwItem([kind, where, off], labelled) {
+  let g, p;
+  if (kind === 'screwY') { g = screw(); g.rotation.x = -Math.PI / 2; p = HW[where]; }
+  else if (kind === 'screwZ') { g = screw(); p = HW.joint[+where.slice(2)]; }
+  else if (kind === 'nutUp') { g = nut(); const j = HW.joint[+where.slice(1)]; p = [j[0], j[1], HW.joint_nut_z + 1.4]; }
+  else { g = nut(); g.rotation.x = Math.PI / 2; p = HW[where]; }
+  g.userData = {home: new THREE.Vector3(...p), off: new THREE.Vector3(...off)};
+  if (labelled) g.userData.tag = tag(kind.startsWith('screw') ? 'M3 × 18' : 'M3 nut', 'hw');
+  model.add(g); hwMeshes.push(g);
+}
+
+const SPREAD = {base_front: [0, -45, 0], base_back: [0, 20, 0], post: [0, 20, 45], arm: [0, 45, 120], tray: [0, -20, 80], phone: [0, 0, 0]};
+
+function show(i) {
+  step = Math.max(0, Math.min(STEPS.length - 1, i));
+  setText(step);
+  try { history.replaceState(null, '', '#step-' + step); } catch (e) {}
+  if (!HW) return;
+  const s = STEPS[step];
+  hwMeshes.splice(0).forEach(g => { model.remove(g); if (g.userData.tag) g.userData.tag.remove(); });
+  const seen = new Set();
+  s.hw.forEach(h => { const k = h[0].startsWith('screw') ? 's' : 'n'; hwItem(h, !seen.has(k)); seen.add(k); });
+  Object.entries(meshes).forEach(([k, m]) => {
+    const u = m.userData;
+    m.visible = s.show.includes(k);
+    u.isNew = s.add.includes(k);
+    u.from = new THREE.Vector3(...((s.from || {})[k] || [0, 0, 0]));
+    u.spread = s.spread ? new THREE.Vector3(...SPREAD[k]) : null;
+    u.labelled = s.spread || u.isNew;  // only the new part is named, except on the overview
+  });
+  paper.visible = !!(s.paper || s.paperIn);
+  fov.visible = !!s.fov;
+  camera.position.set(...s.cam[0]); controls.target.set(...s.cam[1]); controls.update();
+  t = reduce ? 1 : 0;
+}
+
+if (ready) {
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  controls.enableDamping = true;
+  controls.addEventListener('start', () => tags.classList.add('off'));
+  controls.addEventListener('end', () => tags.classList.remove('off'));
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 0.75));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.75); sun.position.set(300, 600, 400); scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.3); fill.position.set(-400, 200, -300); scene.add(fill);
+  model.rotation.x = -Math.PI / 2; scene.add(model);
+  steel = new THREE.MeshStandardMaterial({color: 0x8c949c, metalness: 0.6, roughness: 0.35});
+
+  fetch('parts.json').then(r => r.json()).then(data => {
+    HW = data.hw;
+    Object.keys(COLORS).forEach(k => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(data[k], 3));
+      geo.computeVertexNormals(); geo.computeBoundingBox();
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: COLORS[k], roughness: 0.75, metalness: 0}));
+      m.userData = {center: geo.boundingBox.getCenter(new THREE.Vector3()), tag: tag(NAMES[k])};
+      model.add(m); meshes[k] = m;
+    });
+    const tex = new THREE.TextureLoader().load('mat.png'); tex.anisotropy = 8;
+    paper = new THREE.Mesh(new THREE.PlaneGeometry(PAPER[0], PAPER[1]), new THREE.MeshLambertMaterial({map: tex}));
+    paper.position.z = HW.mat_z + 0.05; model.add(paper);
+    fov = new THREE.Group();
+    const d = HW.tray_top - HW.mat_z, hx = d * Math.tan(26.55 * Math.PI / 180), hy = d * Math.tan(33.6 * Math.PI / 180);
+    const apex = new THREE.Vector3(0, 0, HW.tray_top);
+    const c = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => new THREE.Vector3(x, y, HW.mat_z + 0.3));
+    const pts = []; c.forEach((p, i) => pts.push(apex, p, p, c[(i + 1) % 4]));
+    fov.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({color: 0xd98a00})));
+    model.add(fov);
+    status.remove();
+    show(step);
+  }).catch(() => { status.textContent = 'Could not load the model.'; });
+
+  const size = () => {
+    const r = canvas.parentElement.getBoundingClientRect();
+    renderer.setSize(r.width, r.height, false);
+    camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+  };
+  const ro = new ResizeObserver(size); ro.observe(canvas.parentElement);
+
+  const ease = x => 1 - (1 - x) ** 3;
+  const v = new THREE.Vector3(), zero = new THREE.Vector3();
+  const place = (el, obj, local, on) => {
+    v.copy(local).applyMatrix4(obj.matrixWorld).project(camera);
+    el.style.display = on && v.z < 1 ? '' : 'none';
+    el.style.left = ((v.x + 1) / 2 * canvas.clientWidth) + 'px';
+    el.style.top = ((1 - v.y) / 2 * canvas.clientHeight) + 'px';
+  };
+  const frame = () => {
+    requestAnimationFrame(frame);
+    if (t < 1) t = Math.min(1, t + 0.016);
+    const a = 1 - ease(Math.min(1, t / 0.6)), b = 1 - ease(Math.max(0, (t - 0.45) / 0.55));
+    Object.values(meshes).forEach(m => {
+      const u = m.userData;
+      if (u.spread) m.position.copy(u.spread);
+      else if (u.isNew) m.position.copy(u.from).multiplyScalar(a);
+      else m.position.set(0, 0, 0);
+      place(u.tag, m, u.center, m.visible && u.labelled);
+    });
+    if (paper) paper.position.z = HW.mat_z + 0.05 + (STEPS[step].paperIn ? 60 * a : 0);
+    hwMeshes.forEach(g => {
+      g.position.copy(g.userData.home).addScaledVector(g.userData.off, b);
+      if (g.userData.tag) place(g.userData.tag, g, zero, true);
+    });
+    controls.update();
+    renderer.render(scene, camera);
+  };
+  frame();
+}
+
+document.getElementById('prev').addEventListener('click', () => show(step - 1));
+document.getElementById('next').addEventListener('click', () => show(step + 1));
+dots.addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(+b.id.slice(1)); });
+addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea')) return;
+  if (e.key === 'ArrowRight') show(step + 1);
+  if (e.key === 'ArrowLeft') show(step - 1);
+});
+const m0 = /^#step-(\d+)$/.exec(location.hash);
+show(m0 ? +m0[1] : 0);
+}
+</script>
+</body>
+</html>
