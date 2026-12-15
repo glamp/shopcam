@@ -291,3 +291,16 @@ def test_dots_are_not_imagined():
     # an old mat's close-up has no dots: still not measurable
     page = np.array(mat.render("letter", 600, mat.LAYOUTS[2]).convert("L"))
     assert mat.calibrate(page[2500:4000, 1200:2400]) is None
+
+
+def test_closeup_on_grainy_paper():
+    # Real paper has grain and faint shadows that pass a plain threshold as "dots"
+    # and crowd out the grid (seen on the first real close-up).
+    img = synth.closeup(seed=7).astype(np.int16)
+    rng = np.random.default_rng(7)
+    h, w = img.shape[:2]
+    for _ in range(250):
+        cv2.circle(img, (int(rng.integers(0, w)), int(rng.integers(0, h))), int(rng.integers(3, 14)),
+                   (int(rng.integers(150, 205)),) * 3, -1)
+    cal = mat.calibrate(np.clip(img, 0, 255).astype(np.uint8))
+    assert cal is not None and cal.mode == "dots" and cal.rms_mm < 0.05

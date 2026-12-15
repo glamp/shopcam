@@ -325,7 +325,21 @@ def find_dots(gray: np.ndarray) -> np.ndarray:
     ok = (area >= 9) & (area <= big) & (fill > 0.5) & (fill < 0.95) & (aspect > 0.5) & (aspect < 2.0)
     # inside the picture, not cut by its edge
     ok &= (bx > 0) & (by > 0) & (bx + bw_ < w) & (by + bh < h)
-    return cen[1:][ok]
+    idx = np.where(ok)[0]
+    if not len(idx):
+        return np.zeros((0, 2))
+    # Printed dots are solid black: much darker than the paper's grain and shadows,
+    # which pass the threshold above too. Keep the strong ones, of a like size.
+    mean = cv2.blur(gray, (block, block))
+    con = np.array([float(mean[int(cen[i + 1, 1]), int(cen[i + 1, 0])])
+                    - float(gray[by[i]:by[i] + bh[i], bx[i]:bx[i] + bw_[i]].min()) for i in idx])
+    strong = con >= max(40.0, 0.5 * np.percentile(con, 95))
+    idx, con = idx[strong], con[strong]
+    if len(idx):
+        a = area[idx]
+        med = np.median(a[con >= np.percentile(con, 50)])
+        idx = idx[(a > med / 3) & (a < med * 3)]
+    return cen[1:][idx]
 
 
 def _grow(pts: np.ndarray, seed: int, nb: np.ndarray, pitch: float):
