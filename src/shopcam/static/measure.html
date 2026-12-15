@@ -196,12 +196,14 @@ async function load() {
   SNAP = j.snap.id; calib = j.calib; ms = j.measurements; PPM = calib.px_per_mm;
   $("sheetNote").value = ms.note || "";
   $("woNo").textContent = "#" + SNAP.slice(-4).toUpperCase();
-  $("matInfo").textContent = `±${f2(calib.rms_mm)} MM`;
-  $("matInfo").title = `${calib.markers} markers · camera ${Math.round(calib.camera.height_mm)} mm up · tilt ${calib.camera.tilt_deg}°`;
+  const closeup = calib.mode === "dots";
+  $("matInfo").textContent = `±${f2(calib.rms_mm)} MM${closeup ? " · CLOSE-UP" : ""}`;
+  $("matInfo").title = `${closeup ? `${calib.dots} dots (close-up)` : `${calib.markers} markers`} · camera ${Math.round(calib.camera.height_mm)} mm up · tilt ${calib.camera.tilt_deg}°`;
   img.onload = () => { fit(); draw(); };
   img.src = `/snaps/${SNAP}/flat.jpg`;
   nextTodo(); renderSide();
-  if (ms.items.some((m) => m.auto) && !ms.done) toast("Measured automatically: check it, then Send to Claude.", true);
+  if (ms.items.some((m) => m.auto) && !ms.done) toast("Measured automatically: check it, then Send to Claude."
+    + (closeup ? " Close-up: set heights for raised features, they matter more this near." : ""), true);
   if (calib.camera.tilt_deg > 20) toast(`Shot at ${calib.camera.tilt_deg}° off straight-down. Heights above the mat will be less accurate.`);
 }
 

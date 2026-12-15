@@ -44,9 +44,10 @@ def test_mat_v2_clears_printer_margins():
     for pw, ph in mat.PAPERS.values():
         assert min(pw - w, ph - h) / 2 >= 17
     assert not set(mat.LAYOUTS[1].ids) & set(mat.LAYOUTS[2].ids)
+    assert not (set(mat.LAYOUTS[1].ids) | set(mat.LAYOUTS[2].ids)) & set(mat.LAYOUTS[3].ids)
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_either_mat_is_recognised(version):
     lay = mat.LAYOUTS[version]
     page = np.array(mat.render("letter", 150, lay).convert("L"))
@@ -221,3 +222,72 @@ def test_hand_edits_notes_and_redetect(store, photo_jpg):
     assert [m["name"] for m in found] == ["part", "part_hole_1"]
     assert found[0]["value"]["min_rect_mm"][0] == pytest.approx(w, abs=0.15)
     assert len(store.measurements(sid)["items"]) == 2
+
+
+# ---- close-ups: the v3 dot grid ---------------------------------------------------
+
+CLOSEUPS = [dict(), dict(rot=-25, tilt=(-0.06, 0.05), width_mm=35, seed=1), dict(rot=95, width_mm=60, seed=2),
+            dict(rot=40, width_mm=28, tilt=(0.08, 0.02), seed=4), dict(rot=-60, width_mm=30, tilt=(-0.08, -0.06), seed=6)]
+
+
+def test_v3_mat_has_a_dot_grid_clear_of_its_printing():
+    pts = mat.dot_centres()
+    assert len(pts) > 500 and not len(mat.dot_centres(mat.LAYOUTS[2]))
+    fx0, fy0, fx1, fy1 = mat.FIELD
+    assert pts[:, 0].min() > fx0 and pts[:, 0].max() < fx1 and pts[:, 1].min() > fy0 + 20
+    assert pts[:, 1].max() < mat.BAR[1] - 5
+
+
+@pytest.mark.parametrize("kw", CLOSEUPS)
+def test_closeup_without_markers_is_measured_from_the_dots(kw):
+    from shopcam import measure
+    img = synth.closeup(**kw)
+    cal = mat.calibrate(img)
+    assert cal is not None and cal.mode == "dots" and cal.markers == 0
+    assert cal.dots >= mat.MIN_DOTS and cal.rms_mm < 0.05
+    cj = cal.to_json()
+    assert cj["mode"] == "dots" and cj["field_mm"][:2] == [0, 0]
+    items = {m["name"]: m for m in measure.auto(mat.flatten(img, cal), calib=cj)}
+    assert set(items) == {"part", "part_hole_1"}  # the dots are not parts
+    x, y, w, h = synth.SMALL  # drawn a 600 dpi pixel (0.04 mm) bigger: PIL's rectangles include both ends
+    assert items["part"]["min_rect"]["w"] == pytest.approx(w, abs=0.08)
+    assert items["part"]["min_rect"]["h"] == pytest.approx(h, abs=0.08)
+    assert items["part"]["wall_mm"] == 0  # the hole near the edge isn't a side wall
+    assert items["part_hole_1"]["diameter"] == pytest.approx(2 * synth.SMALL_HOLE[2], abs=0.05)
+
+
+def test_closeup_upload_measures_through_the_api(store):
+    ok, buf = cv2.imencode(".jpg", synth.closeup(), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    meta = store.add(buf.tobytes(), "close.jpg", pending=False)
+    assert meta["mat"]["mode"] == "dots" and meta["mat"]["dots"] >= mat.MIN_DOTS
+    c = TestClient(create_app(store))
+    st = c.get(f"/api/snaps/{meta['id']}/measure").json()
+    assert st["calib"]["mode"] == "dots"
+    v = {m["name"]: m["value"] for m in st["measurements"]["items"]}
+    assert v["part"]["min_rect_mm"][0] == pytest.approx(synth.SMALL[2], abs=0.1)
+    assert v["part_hole_1"]["diameter_mm"] == pytest.approx(2 * synth.SMALL_HOLE[2], abs=0.1)
+    # clicking an outline works on the close-up too, without the dots getting in
+    x, y = np.array(v["part_hole_1"]["center_mm"]) + [5, 0]
+    out = c.post(f"/api/snaps/{meta['id']}/fit", json={"kind": "outline", "points": [[x, y]]}).json()
+    assert out["min_rect"]["w"] == pytest.approx(synth.SMALL[2], abs=0.15)
+    assert "close-up" in mcp_server._summary(meta["id"])
+
+
+def test_closeup_away_from_any_part_finds_nothing():
+    from shopcam import measure
+    img = synth.closeup(center=(80.0, 60.0), rot=180, width_mm=40, seed=3)
+    cal = mat.calibrate(img)
+    assert cal.mode == "dots"
+    assert measure.auto(mat.flatten(img, cal), calib=cal.to_json()) == []
+
+
+def test_dots_are_not_imagined():
+    rng = np.random.default_rng(0)
+    assert mat.calibrate((rng.random((2000, 1500)) * 255).astype(np.uint8)) is None
+    spots = np.full((2000, 1500), 230, np.uint8)
+    for _ in range(300):
+        cv2.circle(spots, (int(rng.integers(0, 1500)), int(rng.integers(0, 2000))), int(rng.integers(3, 12)), 40, -1)
+    assert mat.calibrate(spots) is None
+    # an old mat's close-up has no dots: still not measurable
+    page = np.array(mat.render("letter", 600, mat.LAYOUTS[2]).convert("L"))
+    assert mat.calibrate(page[2500:4000, 1200:2400]) is None

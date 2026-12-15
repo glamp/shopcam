@@ -71,5 +71,6 @@ Print the mat (`shopcam mat`, or the PDFs on https://shopcam.dev), lay the part 
 - `get_outline` returns a polygon in mm (y up, origin bottom-left), ready for build123d or OpenSCAD.
 - Check your print: calipers across the black bar should read 100.0 mm. If not, run `shopcam mat-scale 99.6`, which corrects all mat photos.
 - `shopcam measure [id]` opens the page without Claude.
+- **Small parts: shoot close.** The v3 mat has a fine dot grid (5 mm pitch) across the white area. A close-up with no markers in frame is still measured: the dots give the scale and perspective. Keep dots all around the part (at least 20 in frame) and the part in focus. A close-up's coordinates are local to that photo, and set heights matter more this near. Older v1/v2 mats need the markers in frame.
 
 On synthetic photos (perspective, blur, noise, clicks about 1 mm off) the error is ≤ 0.05 mm. Real photos add lens distortion and shadows, so the target is ±0.2 mm. Dark parts on the white mat measure best.

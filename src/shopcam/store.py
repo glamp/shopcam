@@ -102,8 +102,11 @@ class Store:
         cv2.imwrite(str(d / "flat.jpg"), mat.flatten(bgr, cal), [cv2.IMWRITE_JPEG_QUALITY, 93])
         cj = cal.to_json()
         (d / "calib.json").write_text(json.dumps(cj, indent=2))
-        return {"markers": cj["markers"], "rms_mm": cj["rms_mm"], "tilt_deg": cj["camera"]["tilt_deg"],
-                "camera_height_mm": cj["camera"]["height_mm"]}
+        out = {"markers": cj["markers"], "rms_mm": cj["rms_mm"], "tilt_deg": cj["camera"]["tilt_deg"],
+               "camera_height_mm": cj["camera"]["height_mm"]}
+        if cj.get("mode") == "dots":
+            out.update(mode="dots", dots=cj["dots"])
+        return out
 
     def recalibrate(self, snap_id: str) -> dict:
         """Run the mat detection again (e.g. after `shopcam mat-scale`)."""

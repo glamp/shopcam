@@ -47,14 +47,11 @@ def auto_fill(store: Store, snap_id: str) -> dict:
     ms = store.measurements(snap_id)
     if ms.get("auto"):
         return ms
-    import cv2
-
-    from .mat import layout_of
-    from .measure import auto
+    from .measure import auto, load_flat
     c = store.calib(snap_id) or {}
-    bgr = cv2.imread(str(store.flat_path(snap_id)))
+    bgr = load_flat(store.flat_path(snap_id), c)
     try:
-        found = auto(bgr, float(c.get("mat_scale", 1.0)), layout_of(c)) if bgr is not None else []
+        found = auto(bgr, calib=c, dots_removed=True) if bgr is not None else []
     except Exception:
         found = []
     names = {m["name"] for m in ms["items"]}
@@ -139,10 +136,13 @@ def create_app(store: Store | None = None) -> FastAPI:
     flat_cache: dict[str, object] = {}
 
     def gray(snap_id: str):
+        """The flattened photo in grey, the dot grid painted out, for the measuring tools."""
         import cv2
+
+        from .measure import load_flat
         if snap_id not in flat_cache:
             flat_cache.clear()
-            flat_cache[snap_id] = cv2.imread(str(store.flat_path(snap_id)), cv2.IMREAD_GRAYSCALE)
+            flat_cache[snap_id] = load_flat(store.flat_path(snap_id), store.calib(snap_id), cv2.IMREAD_GRAYSCALE)
         return flat_cache[snap_id]
 
     def calib_or_404(snap_id: str) -> dict:
@@ -199,12 +199,9 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.post("/api/snaps/{snap_id}/auto")
     def redetect(snap_id: str):
         """Run the automatic measuring again; returns what it finds (doesn't save)."""
-        import cv2
-
-        from .mat import layout_of
-        from .measure import auto
+        from .measure import auto, load_flat
         c = calib_or_404(snap_id)
-        found = auto(cv2.imread(str(store.flat_path(snap_id))), float(c.get("mat_scale", 1.0)), layout_of(c))
+        found = auto(load_flat(store.flat_path(snap_id), c), calib=c, dots_removed=True)
         return {"items": with_values(found, c)}
 
     @app.get("/snaps/{snap_id}/flat.jpg")

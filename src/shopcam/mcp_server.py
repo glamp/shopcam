@@ -69,7 +69,8 @@ def _describe(meta: dict) -> str:
     mat = ""
     if meta.get("mat"):
         mm = meta["mat"]
-        mat = (f"\non the measuring mat: yes (±{mm['rms_mm']:.2f} mm fit, tilt {mm['tilt_deg']}°), "
+        how = " (a close-up, read from the dot grid)" if mm.get("mode") == "dots" else ""
+        mat = (f"\non the measuring mat: yes{how} (±{mm['rms_mm']:.2f} mm fit, tilt {mm['tilt_deg']}°), "
                "measurable with request_measurements")
         try:
             got = store().measurements(meta["id"])["items"]
@@ -305,9 +306,10 @@ def _summary(snap_id: str) -> str:
     ms = store().measurements(snap_id)
     items = with_values(ms["items"], c)
     cam = c["camera"]
+    where = ("close-up from the dot grid; coords: mm, local to this photo, x right, y down"
+             if c.get("mode") == "dots" else "mat coords: mm, x right, y down")
     lines = [f"measurements for snap {snap_id} (mat fit ±{c['rms_mm']:.2f} mm, camera "
-             f"{cam['height_mm']:.0f} mm above the mat, tilt {cam['tilt_deg']}°; "
-             "mat coords: mm, x right, y down):"]
+             f"{cam['height_mm']:.0f} mm above the mat, tilt {cam['tilt_deg']}°; {where}):"]
     for m in items:
         v, h = m["value"], m.get("height") or 0
         at = f", {h} mm above the mat" if h else ""
@@ -366,6 +368,10 @@ async def request_measurements(id: str = "latest", items: list[str] | None = Non
 
     id: a snap id, "latest", or "new" to first ask their phone for a photo of
     the part on the mat.
+
+    Small parts: on a v3 mat (dot grid in the white area) a close-up with no
+    markers in frame works too, as long as dots show all around the part.
+    Its coordinates are local to that photo.
     """
     if id == "new":
         got = await request_photo("Part flat in the white area of the mat, phone straight above, "
@@ -381,7 +387,8 @@ async def request_measurements(id: str = "latest", items: list[str] | None = Non
     if not store().calib(meta["id"]):
         return [f"Snap {meta['id']} doesn't show the measuring mat (or too little of it), so it "
                 "can't be measured. Ask for a new photo with request_measurements(id=\"new\"): "
-                "part on the printed mat, shot from straight above, markers visible. "
+                "part on the printed mat, shot from straight above, markers visible "
+                "(or, on a v3 mat with dots, a close-up with dots all around the part). "
                 "The mat PDF is at https://shopcam.dev."]
     snap_id = meta["id"]
     ms = store().measurements(snap_id)

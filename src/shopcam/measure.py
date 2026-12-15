@@ -206,18 +206,66 @@ DE_W = np.array([0.3, 1.5, 1.5], np.float32)  # Lab weights: lighting moves L, s
 
 @lru_cache(maxsize=4)
 def _ink(shape: tuple[int, int], mat_scale: float, version: int = mat.LAYOUT.version) -> np.ndarray:
-    """The mat's own printing (markers, text, scale bar), any paper size, grown by 1 mm."""
+    """The mat's own printing (markers, text, scale bar), any paper size, grown by 1 mm.
+
+    Not the dot grid: `remove_dots` paints that out instead.
+    """
     H, W = shape
     lay = mat.LAYOUTS[version]
     fw, fh = lay.frame
     ink = np.zeros((H, W), np.uint8)
     for paper, (pw, ph) in mat.PAPERS.items():
-        pg = np.array(mat.render(paper, PX_PER_MM * 25.4 / mat_scale, lay).convert("L"))
+        pg = np.array(mat.render(paper, PX_PER_MM * 25.4 / mat_scale, lay, dots=False).convert("L"))
         ox = round((pw - fw) / 2 * PX_PER_MM)
         oy = round((ph - fh) / 2 * PX_PER_MM)
         crop = pg[oy:oy + H, ox:ox + W] < 128
         ink[:crop.shape[0], :crop.shape[1]] |= crop.astype(np.uint8)
     return cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * PX_PER_MM + 1,) * 2))
+
+
+def dot_points(shape: tuple[int, int], calib: dict | None = None, lay: "mat.Layout" = mat.LAYOUT,
+               mat_scale: float = 1.0) -> np.ndarray:
+    """Where the dot grid's dots are in a flattened image (mm)."""
+    if calib and calib.get("mode") == "dots":
+        x, y, p = calib["lattice_mm"]
+        H, W = shape[:2]
+        xs = x + p * np.arange(math.floor(-x / p), math.ceil((W / PX_PER_MM - x) / p) + 1)
+        ys = y + p * np.arange(math.floor(-y / p), math.ceil((H / PX_PER_MM - y) / p) + 1)
+        return np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
+    if calib:
+        lay, mat_scale = mat.layout_of(calib), float(calib.get("mat_scale", 1.0))
+    return mat.dot_centres(lay) * mat_scale
+
+
+def remove_dots(bgr: np.ndarray, pts_mm: np.ndarray) -> np.ndarray:
+    """The flattened image with the dot grid painted over in the paper's colour.
+
+    Only small dark spots where a dot should be are painted, so a dot under a
+    part, or the part's own edge next to one, is left alone.
+    """
+    if not len(pts_mm):
+        return bgr
+    H, W = bgr.shape[:2]
+    expect = np.zeros((H, W), np.uint8)
+    r = round((mat.DOT_MM / 2 + 0.35) * PX_PER_MM)
+    for x, y in np.round(np.asarray(pts_mm) * PX_PER_MM).astype(int):
+        if -r <= x < W + r and -r <= y < H + r:
+            cv2.circle(expect, (int(x), int(y)), r, 1, -1)
+    gray = bgr if bgr.ndim == 2 else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(2.5 * mat.DOT_MM * PX_PER_MM) | 1,) * 2)
+    dark = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, k) > 25
+    m = cv2.dilate((dark & (expect > 0)).astype(np.uint8), np.ones((5, 5), np.uint8))
+    if not m.any():
+        return bgr
+    return cv2.inpaint(bgr, m, 3, cv2.INPAINT_TELEA)
+
+
+def load_flat(path, calib: dict | None, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
+    """A snap's flat.jpg, ready to measure on: the dot grid (if any) painted out."""
+    img = cv2.imread(str(path), flags)
+    if img is None:
+        return None
+    return remove_dots(img, dot_points(img.shape, calib))
 
 
 def _edges(lab: np.ndarray, ignore: np.ndarray) -> np.ndarray:
@@ -247,6 +295,7 @@ def _wall_widths(gray: np.ndarray, pts: np.ndarray, normals: np.ndarray) -> np.n
     prof = cv2.remap(gray, q[..., 0], q[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
     prof = cv2.GaussianBlur(prof, (0, 0), sigmaX=1.2, sigmaY=0.01)
     g = np.abs(np.gradient(prof, axis=1))
+    paper = _sample(gray, pts - normals * 1.0)  # just outside the silhouette
     w = np.zeros(len(pts))
     first = int(1.0 / step)
     for i in range(len(pts)):
@@ -259,7 +308,8 @@ def _wall_widths(gray: np.ndarray, pts: np.ndarray, normals: np.ndarray) -> np.n
             continue
         band = prof[i, e1 + 3:max(e1 + 4, e2 - 3)]
         face = prof[i, e2 + 3:e2 + 3 + int(1.0 / step)]
-        if len(face) > 5 and abs(face.mean() - band.mean()) > 25:
+        # the face beyond must be the part: paper there is a hole near the edge, not a wall
+        if len(face) > 5 and abs(face.mean() - band.mean()) > 25 and abs(face.mean() - paper[i]) > 25:
             w[i] = s[e2]
     # a real wall runs along the edge: take the running median over ~8 mm
     win = 8
@@ -325,15 +375,27 @@ def _rounded_rect(pts: np.ndarray, rect) -> dict | None:
     return out
 
 
-def auto(bgr: np.ndarray, mat_scale: float = 1.0, lay: "mat.Layout" = mat.LAYOUT) -> list[dict]:
+def auto(bgr: np.ndarray, mat_scale: float = 1.0, lay: "mat.Layout" = mat.LAYOUT,
+         calib: dict | None = None, dots_removed: bool = False) -> list[dict]:
     """Every part in the white field, measured: outline (top face), size, corner radius, holes.
 
-    Returns measurement items (the same shapes the measuring page makes), named
-    part / part_hole_1 ... (part_2, part_2_hole_1 ... when there's more than one).
+    `calib` (calib.json) overrides mat_scale and lay, and is needed for a
+    close-up. Returns measurement items (the same shapes the measuring page
+    makes), named part / part_hole_1 ... (part_2, part_2_hole_1 ... when
+    there's more than one).
     """
+    if calib:
+        mat_scale, lay = float(calib.get("mat_scale", 1.0)), mat.layout_of(calib)
     H, W = bgr.shape[:2]
-    fx0, fy0, fx1, fy1 = [int(round(v * mat_scale * PX_PER_MM)) for v in lay.field]
-    ignore = _ink((H, W), mat_scale, lay.version).copy()
+    if not dots_removed:
+        bgr = remove_dots(bgr, dot_points(bgr.shape, calib, lay, mat_scale))
+    if calib and calib.get("mode") == "dots":  # a close-up: no printing but dots, all of it is field
+        fx0, fy0, fx1, fy1 = [int(round(v * PX_PER_MM)) for v in calib["field_mm"]]
+        fx0, fy0, fx1, fy1 = fx0 + PX_PER_MM, fy0 + PX_PER_MM, fx1 - PX_PER_MM, fy1 - PX_PER_MM
+        ignore = np.zeros((H, W), np.uint8)
+    else:
+        fx0, fy0, fx1, fy1 = [int(round(v * mat_scale * PX_PER_MM)) for v in lay.field]
+        ignore = _ink((H, W), mat_scale, lay.version).copy()
     outside = np.ones((H, W), np.uint8)
     outside[fy0:fy1, fx0:fx1] = 0
     ignore |= outside

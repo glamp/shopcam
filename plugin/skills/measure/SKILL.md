@@ -24,5 +24,12 @@ round holes (diameter + centre). The user only checks the result and sends.
    the outline is its top face and reads slightly big: ask for the thickness
    (calipers) and re-read with that as h, or say the size is the top face's.
 
+Small parts (under ~30 mm): a close-up measures better than the whole mat.
+On a v3 mat (dot grid in the white area) the markers needn't be in frame:
+ask with `request_photo("close-up of the part, phone flat above, dots all
+around it")`, then `request_measurements(id="latest")`. Its coordinates are
+local to that photo; raised features need their height set, as the camera
+is close. A v1/v2 mat (no dots) needs the markers in frame.
+
 If no mat was printed yet, it's at https://shopcam.dev (Print the mat), or
 `shopcam mat`.
