@@ -212,7 +212,7 @@ class Calibration:
     mode: str = "mat"        # "mat": found by its markers; "dots": a close-up, found by the dot grid
     dots: int = 0            # dots used ("dots" mode)
     extent_mm: tuple[float, float] | None = None  # size of the flattened area ("dots" mode)
-    lattice_mm: tuple[float, float, float] | None = None  # a dot's centre x, y and the pitch ("dots" mode)
+    lattice_mm: tuple[float, float, float, float] | None = None  # a dot's x, y, the pitch, the grid's turn (deg)
 
     @property
     def size_mm(self) -> tuple[float, float]:
@@ -446,12 +446,22 @@ def calibrate_dots(img: np.ndarray, focal35: float = 26.0, mat_scale: float = 1.
     if keep.sum() < MIN_DOTS:
         return None
     imp, obj = imp[keep], obj[keep]
-    # Flatten the dotted area plus a pitch around it, but no further than the picture reaches.
+    # Turn the frame the rest of the way, so the picture's x axis runs exactly along it: the
+    # flattened view then looks like the photo, and the photo covers it edge to edge.
+    Hg, _ = cv2.findHomography(imp, obj, 0)
+    m = cv2.perspectiveTransform(c, Hg).reshape(-1, 2)
+    t = math.atan2(*(m[1] - m[0])[::-1])
+    R = np.array([[math.cos(t), math.sin(t)], [-math.sin(t), math.cos(t)]])  # turns by -t
+    grid0 = obj[0].copy()  # a dot, in grid-aligned mm
+    obj = obj @ R.T
     corners = np.array([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]], float)
     Hf, _ = cv2.findHomography(imp, obj, 0)
-    reach = cv2.perspectiveTransform(corners, Hf).reshape(-1, 2)
-    lo = np.maximum(obj.min(0) - pitch, reach.min(0))
-    hi = np.minimum(obj.max(0) + pitch, reach.max(0))
+    q = cv2.perspectiveTransform(corners, Hf).reshape(-1, 2)  # TL, TR, BR, BL of the photo
+    # the largest upright rectangle inside the photo's (slightly perspective) outline
+    lo = np.array([max(q[0, 0], q[3, 0]), max(q[0, 1], q[1, 1])]) + 0.3
+    hi = np.array([min(q[1, 0], q[2, 0]), min(q[2, 1], q[3, 1])]) - 0.3
+    if np.any(hi - lo < 5) or np.any(hi - lo > 400):
+        return None
     obj = obj - lo
     H, _ = cv2.findHomography(imp, obj, 0)
     err = cv2.perspectiveTransform(imp.reshape(-1, 1, 2), H).reshape(-1, 2) - obj
@@ -459,10 +469,11 @@ def calibrate_dots(img: np.ndarray, focal35: float = 26.0, mat_scale: float = 1.
     if rms > 0.15 * mat_scale:
         return None
     height, nadir, tilt = _pose(obj, imp, gray.shape, focal35)
+    p0 = R @ grid0 - lo
     return Calibration(H=H, markers=0, rms_mm=rms, height_mm=height, nadir_mm=nadir, tilt_deg=tilt,
                        mat_scale=mat_scale, layout=lay, mode="dots", dots=int(len(obj)),
                        extent_mm=(float(hi[0] - lo[0]), float(hi[1] - lo[1])),
-                       lattice_mm=(float(obj[0, 0]), float(obj[0, 1]), float(pitch)))
+                       lattice_mm=(float(p0[0]), float(p0[1]), float(pitch), float(-math.degrees(t))))
 
 
 def _px_per_mm(H: np.ndarray, shape) -> float:
@@ -482,8 +493,9 @@ def flatten(img: np.ndarray, cal: Calibration) -> np.ndarray:
     src_ppm = _px_per_mm(cal.H, img.shape) if cal.mode == "dots" else 0
     if src_ppm > 1.5 * PX_PER_MM:
         img = cv2.GaussianBlur(img, (0, 0), 0.4 * src_ppm / PX_PER_MM)
+    border = cv2.BORDER_REPLICATE if cal.mode == "dots" else cv2.BORDER_CONSTANT  # no white edge to find
     return cv2.warpPerspective(img, S @ cal.H, size, flags=cv2.INTER_CUBIC,
-                               borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255))
+                               borderMode=border, borderValue=(255, 255, 255))
 
 
 def lift(pt_mm, height: float, cam: dict) -> np.ndarray:

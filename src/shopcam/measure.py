@@ -227,11 +227,18 @@ def dot_points(shape: tuple[int, int], calib: dict | None = None, lay: "mat.Layo
                mat_scale: float = 1.0) -> np.ndarray:
     """Where the dot grid's dots are in a flattened image (mm)."""
     if calib and calib.get("mode") == "dots":
-        x, y, p = calib["lattice_mm"]
+        x, y, p, *turn = calib["lattice_mm"]
+        a = math.radians(turn[0] if turn else 0.0)
+        R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])  # grid -> view
         H, W = shape[:2]
-        xs = x + p * np.arange(math.floor(-x / p), math.ceil((W / PX_PER_MM - x) / p) + 1)
-        ys = y + p * np.arange(math.floor(-y / p), math.ceil((H / PX_PER_MM - y) / p) + 1)
-        return np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
+        corners = np.array([[0, 0], [W, 0], [W, H], [0, H]]) / PX_PER_MM - [x, y]
+        g = corners @ R  # view -> grid (R is a rotation: inverse = transpose)
+        i0, j0 = np.floor(g.min(0) / p) - 1
+        i1, j1 = np.ceil(g.max(0) / p) + 1
+        k = np.stack(np.meshgrid(np.arange(i0, i1 + 1), np.arange(j0, j1 + 1)), -1).reshape(-1, 2) * p
+        pts = k @ R.T + [x, y]
+        inside = (pts[:, 0] > -1) & (pts[:, 1] > -1) & (pts[:, 0] < W / PX_PER_MM + 1) & (pts[:, 1] < H / PX_PER_MM + 1)
+        return pts[inside]
     if calib:
         lay, mat_scale = mat.layout_of(calib), float(calib.get("mat_scale", 1.0))
     return mat.dot_centres(lay) * mat_scale
@@ -275,7 +282,10 @@ def _edges(lab: np.ndarray, ignore: np.ndarray) -> np.ndarray:
         gy = cv2.Sobel(lab[..., c], cv2.CV_32F, 0, 1, ksize=3)
         g = np.maximum(g, np.hypot(gx, gy))
     g[ignore > 0] = 0
-    lo = (g > EDGE_LO).astype(np.uint8)  # hysteresis: weak edges count if they touch a strong one
+    # Paper grain sets the floor: a close-up magnifies it to the strength of a weak edge,
+    # and weak edges touching the part would then creep out across the paper.
+    grain = float(np.median(g[ignore == 0])) if (ignore == 0).any() else 0.0
+    lo = (g > max(EDGE_LO, 2.0 * grain)).astype(np.uint8)  # hysteresis: weak edges count if they touch a strong one
     n, lb = cv2.connectedComponents(lo)
     keep = np.zeros(n, bool)
     keep[np.unique(lb[g > EDGE_HI])] = True
@@ -283,11 +293,14 @@ def _edges(lab: np.ndarray, ignore: np.ndarray) -> np.ndarray:
     return keep[lb].astype(np.uint8)
 
 
-def _wall_widths(gray: np.ndarray, pts: np.ndarray, normals: np.ndarray) -> np.ndarray:
+def _wall_widths(gray: np.ndarray, pts: np.ndarray, normals: np.ndarray, nadir=None) -> np.ndarray:
     """Width (mm) of a visible side wall just inside each silhouette point, else 0.
 
     A raised part seen a little from the side shows its wall on the camera's
-    side: a band between the silhouette and the top face's edge.
+    side: a band between the silhouette and the top face's edge. A wall can
+    only be seen from outside it, so with `nadir` (the point under the camera,
+    mm) only the sides that face it are looked at: for a part right under the
+    camera, none are.
     """
     step = 1 / PX_PER_MM
     s = np.arange(0.0, MAX_WALL_MM, step)
@@ -296,9 +309,13 @@ def _wall_widths(gray: np.ndarray, pts: np.ndarray, normals: np.ndarray) -> np.n
     prof = cv2.GaussianBlur(prof, (0, 0), sigmaX=1.2, sigmaY=0.01)
     g = np.abs(np.gradient(prof, axis=1))
     paper = _sample(gray, pts - normals * 1.0)  # just outside the silhouette
+    # normals point inward: a wall faces the camera where the camera is on its outer side
+    faces = np.ones(len(pts), bool) if nadir is None else ((pts - np.asarray(nadir)) * normals).sum(1) > 0
     w = np.zeros(len(pts))
     first = int(1.0 / step)
     for i in range(len(pts)):
+        if not faces[i]:
+            continue
         e1 = int(np.argmax(g[i, :first]))  # the silhouette edge itself
         lo = e1 + int(0.4 / step)
         if lo >= len(s) - 1:
@@ -384,8 +401,10 @@ def auto(bgr: np.ndarray, mat_scale: float = 1.0, lay: "mat.Layout" = mat.LAYOUT
     makes), named part / part_hole_1 ... (part_2, part_2_hole_1 ... when
     there's more than one).
     """
+    nadir = None
     if calib:
         mat_scale, lay = float(calib.get("mat_scale", 1.0)), mat.layout_of(calib)
+        nadir = calib.get("camera", {}).get("nadir_mm")
     H, W = bgr.shape[:2]
     if not dots_removed:
         bgr = remove_dots(bgr, dot_points(bgr.shape, calib, lay, mat_scale))
@@ -427,7 +446,7 @@ def auto(bgr: np.ndarray, mat_scale: float = 1.0, lay: "mat.Layout" = mat.LAYOUT
         cv2.drawContours(one, [c.astype(np.int32).reshape(-1, 1, 2)], -1, 1, -1)
         n = _contour_normals(c, one)
         pts_mm = (c + 0.5) / PX_PER_MM
-        wall = _wall_widths(gray, pts_mm, n)
+        wall = _wall_widths(gray, pts_mm, n, nadir)
         top = pts_mm + n * wall[:, None]
         for i in range(len(top)):  # the mask sits a little outside the edge: snap to it
             e, _ = _edge_along(gray, top[i], -n[i], -0.8, 0.8, prefer=0.0)

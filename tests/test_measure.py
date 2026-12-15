@@ -304,3 +304,19 @@ def test_closeup_on_grainy_paper():
                    (int(rng.integers(150, 205)),) * 3, -1)
     cal = mat.calibrate(np.clip(img, 0, 255).astype(np.uint8))
     assert cal is not None and cal.mode == "dots" and cal.rms_mm < 0.05
+
+
+def test_closeup_view_follows_the_photo_on_grey_paper():
+    # Real paper photographs grey. The flattened close-up used to keep the dot grid's
+    # axes and fill the corners the photo didn't reach with white: that border read
+    # as one big part around everything.
+    from shopcam import measure
+    img = (synth.closeup(rot=30, seed=8).astype(np.float32) * 0.85).astype(np.uint8)
+    cal = mat.calibrate(img)
+    assert cal.mode == "dots"
+    turn = cal.to_json()["lattice_mm"][3]
+    assert min(abs((turn - 30) % 90), abs((turn - 30) % 90 - 90)) < 2  # the grid is turned 30 deg in view
+    flat = mat.flatten(img, cal)
+    assert (flat > 245).mean() < 0.01  # nothing outside the photo
+    items = {m["name"]: m for m in measure.auto(flat, calib=cal.to_json())}
+    assert items["part"]["min_rect"]["w"] == pytest.approx(synth.SMALL[2], abs=0.08)
