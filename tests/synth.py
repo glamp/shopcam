@@ -1,7 +1,7 @@
 """Synthetic photos of the mat with a part of known size on it."""
 import cv2
 import numpy as np
-from PIL import ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from shopcam import mat
 
@@ -55,22 +55,28 @@ SMALL = (60.0, 120.0, 12.0, 8.0)
 SMALL_HOLE = (64.0, 124.0, 1.25)
 
 
-def small_page(paper="letter"):
+def small_page(paper="letter", shadow=False):
     img = mat.render(paper, DPI).convert("L")
     W, H = mat.PAPERS[paper]
     ox, oy = (W - mat.FRAME_W) / 2, (H - mat.FRAME_H) / 2
     P = lambda x, y: ((ox + x) * PX, (oy + y) * PX)  # noqa: E731
-    d = ImageDraw.Draw(img)
     x, y, w, h = SMALL
+    if shadow:  # cast down-left by a light up-right: dark next to the part, fading out over ~2 mm
+        sh = Image.new("L", img.size, 255)
+        ImageDraw.Draw(sh).rectangle([P(x - 2.5, y + 0.5), P(x + w - 1, y + h + 2.5)], fill=80)
+        sh = sh.filter(ImageFilter.GaussianBlur(0.8 * PX))
+        img = ImageChops.darker(img, sh)
+    d = ImageDraw.Draw(img)
     d.rectangle([P(x, y), P(x + w, y + h)], fill=55)
     cx, cy, r = SMALL_HOLE
     d.ellipse([P(cx - r, cy - r), P(cx + r, cy + r)], fill=250)
     return np.array(img), (ox, oy)
 
 
-def closeup(center=(66.0, 124.0), width_mm=45.0, tilt=(0.04, -0.03), rot=7.0, size=(3024, 4032), seed=0):
+def closeup(center=(66.0, 124.0), width_mm=45.0, tilt=(0.04, -0.03), rot=7.0, size=(3024, 4032), seed=0,
+            shadow=False):
     """A phone close-up around `center` (frame mm): no markers in view, only dots."""
-    pg, (ox, oy) = small_page()
+    pg, (ox, oy) = small_page(shadow=shadow)
     W, H = size
     hw, hh = width_mm / 2, width_mm * H / W / 2
     cx, cy = (center[0] + ox) * PX, (center[1] + oy) * PX

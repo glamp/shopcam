@@ -320,3 +320,14 @@ def test_closeup_view_follows_the_photo_on_grey_paper():
     assert (flat > 245).mean() < 0.01  # nothing outside the photo
     items = {m["name"]: m for m in measure.auto(flat, calib=cal.to_json())}
     assert items["part"]["min_rect"]["w"] == pytest.approx(synth.SMALL[2], abs=0.08)
+
+
+@pytest.mark.parametrize("kw", [dict(), dict(rot=-25, tilt=(-0.06, 0.05), width_mm=35, seed=1)])
+def test_cast_shadow_is_not_part_of_the_part(kw):
+    from shopcam import measure
+    img = synth.closeup(shadow=True, **kw)
+    cal = mat.calibrate(img)
+    items = {m["name"]: m for m in measure.auto(mat.flatten(img, cal), calib=cal.to_json())}
+    x, y, w, h = synth.SMALL
+    assert items["part"]["min_rect"]["w"] == pytest.approx(w, abs=0.15)
+    assert items["part"]["min_rect"]["h"] == pytest.approx(h, abs=0.15)

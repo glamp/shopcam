@@ -334,6 +334,40 @@ def _wall_widths(gray: np.ndarray, pts: np.ndarray, normals: np.ndarray, nadir=N
     return np.array([np.median(pad[i:i + 2 * win + 1]) for i in range(len(w))])
 
 
+SHADOW_CHROMA = 6.0   # a shadow is the paper's colour (Lab a/b distance under this)...
+SHADOW_DARK = (0.25, 1.02)  # ...only darker (L as a share of the paper's)...
+SHARP_EDGE = 60.0     # ...and soft: no edge this strong (Sobel on L, ~0.05 mm blur), which the part's own have
+SHARP_GROW = 9        # px: a sharp edge, thickened so the flood can't slip through a gap in it
+
+
+def _drop_shadows(bgr: np.ndarray, sil: np.ndarray, lab: np.ndarray, paper: np.ndarray) -> np.ndarray:
+    """The silhouette without the shadows the parts cast on the mat.
+
+    Edges found shadows too, so a silhouette takes in the soft dark band
+    beside a part. Flood in from the paper through pixels that look like
+    shadow (paper-coloured, darker, no sharp edge nearby): the part's own
+    edges are sharp and stop it. A part that would lose more than half its
+    area is left as it was: likely a part much like the paper, not a shadow.
+    """
+    L = cv2.GaussianBlur(cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[..., 0].astype(np.float32), (0, 0), 1.0)
+    sharp = np.hypot(cv2.Sobel(L, cv2.CV_32F, 1, 0), cv2.Sobel(L, cv2.CV_32F, 0, 1)) > SHARP_EDGE
+    sharp = cv2.dilate(sharp.astype(np.uint8), np.ones((SHARP_GROW, SHARP_GROW), np.uint8)) > 0
+    chroma = np.hypot(lab[..., 1] - paper[1], lab[..., 2] - paper[2])
+    dark = lab[..., 0] / max(float(paper[0]), 1.0)
+    shade = (chroma < SHADOW_CHROMA) & (dark > SHADOW_DARK[0]) & (dark < SHADOW_DARK[1]) & ~sharp
+    n, lb = cv2.connectedComponents(((sil == 0) | shade).astype(np.uint8), connectivity=4)
+    outside = np.unique(lb[sil == 0])
+    reached = np.isin(lb, outside[outside > 0]) & (sil > 0)
+    out = sil.copy()
+    ns, parts = cv2.connectedComponents(sil)
+    for k in range(1, ns):
+        mine = parts == k
+        cut = reached & mine
+        if cut.sum() < 0.5 * mine.sum():
+            out[cut] = 0
+    return cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.5 * PX_PER_MM) | 1,) * 2))
+
+
 def _contour_normals(c: np.ndarray, mask: np.ndarray) -> np.ndarray:
     d = np.roll(c, -3, 0) - np.roll(c, 3, 0)
     n = np.c_[-d[:, 1], d[:, 0]].astype(float)
@@ -436,6 +470,10 @@ def auto(bgr: np.ndarray, mat_scale: float = 1.0, lay: "mat.Layout" = mat.LAYOUT
     near = cv2.dilate(sil, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (8 * PX_PER_MM + 1,) * 2))
     ring = (near > 0) & (sil == 0) & (ignore == 0)
     paper = np.median(lab[ring], 0) if ring.sum() > 100 else np.median(lab[(sil == 0) & (ignore == 0)], 0)
+    sil = _drop_shadows(bgr, sil, lab, paper)
+    cs, _ = cv2.findContours(sil, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    cs = sorted((c for c in cs if cv2.contourArea(c) > MIN_PART_MM2 * PX_PER_MM ** 2),
+                key=cv2.contourArea, reverse=True)
 
     items = []
     for k, c in enumerate(cs):
