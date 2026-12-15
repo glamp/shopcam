@@ -375,7 +375,7 @@ async def request_measurements(id: str = "latest", items: list[str] | None = Non
     """
     if id == "new":
         got = await request_photo("Part flat in the white area of the mat, phone straight above, "
-                                  "all the markers in frame", timeout_s=min(timeout_s, 600))
+                                  "all markers in frame (small part: shoot close, dots all around it)", timeout_s=min(timeout_s, 600))
         if not any(isinstance(x, Image) for x in got):
             return got
         id = "latest"
