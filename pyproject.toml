@@ -15,6 +15,7 @@ dependencies = [
     "qrcode>=8.0",
     "opencv-python-headless>=5.1.0.95",
     "numpy>=2.5.5",
+    "imageio-ffmpeg>=0.8.2",
 ]
 
 [project.scripts]

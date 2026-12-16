@@ -12,6 +12,8 @@ ids still pending, mapped to their local ids.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -61,6 +63,36 @@ class Relay:
     def _json(self, method: str, path: str, body: dict | None = None):
         return json.loads(self._call(method, path, body))
 
+    def _download(self, path: str, dest_dir) -> str:
+        """Stream a (possibly large) file to a temp file in dest_dir; returns its path."""
+        req = urllib.request.Request(self.base + path, headers={"User-Agent": "shopcam"})
+        fd, tmp = tempfile.mkstemp(dir=dest_dir, suffix=".part")
+        try:
+            with os.fdopen(fd, "wb") as f, urllib.request.urlopen(req, timeout=120) as r:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+        except urllib.error.HTTPError as e:
+            os.unlink(tmp)
+            raise RelayError(f"GET {path}: HTTP {e.code}") from e
+        except OSError as e:
+            os.unlink(tmp)
+            raise RelayError(f"GET {path}: {e}") from e
+        return tmp
+
+    # ---- transcription (Workers AI Whisper) ----------------------------------
+
+    def transcribe(self, audio: bytes) -> dict:
+        """mp3 bytes in, {text, segments} out."""
+        req = urllib.request.Request(self.base + "api/transcribe?segments=1", data=audio, method="POST",
+                                     headers={"Content-Type": "audio/mpeg", "User-Agent": "shopcam"})
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raise RelayError(f"transcribe: HTTP {e.code}") from e
+        except OSError as e:
+            raise RelayError(f"transcribe: {e}") from e
+
     # ---- requests (Claude → phone) -----------------------------------------
 
     def set_request(self, req: dict) -> int:
@@ -96,12 +128,24 @@ class Relay:
         metas = self._json("GET", f"api/snaps?since={state['cursor'] or ZERO_ID}")
 
         for m in metas:  # oldest first
-            data = self._call("GET", f"snaps/{m['id']}/image.jpg")
-            local = self.store.add(
-                data, m.get("filename") or "photo.jpg", note=m.get("note", ""),
-                pending=m.get("pending", False), batch=m.get("batch"),
-                created_ts=m.get("created_ts"), relay_id=m["id"],
-                request_text=m.get("request"))
+            common = dict(note=m.get("note", ""), pending=m.get("pending", False),
+                          batch=m.get("batch"), created_ts=m.get("created_ts"),
+                          relay_id=m["id"], request_text=m.get("request"))
+            if m.get("kind") == "video":
+                tmp = self._download(f"snaps/{m['id']}/video", self.store.root)
+                try:
+                    local = self.store.add_video(tmp, m.get("filename") or "video.mov",
+                                                 transcriber=self.transcribe, **common)
+                except ValueError:  # undecodable: skip it rather than retry forever
+                    state["cursor"] = m["id"]
+                    self._save(state)
+                    continue
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+            else:
+                data = self._call("GET", f"snaps/{m['id']}/image.jpg")
+                local = self.store.add(data, m.get("filename") or "photo.jpg", **common)
             changed.append(local["id"])
             if local["pending"]:
                 state["pending"][m["id"]] = local["id"]

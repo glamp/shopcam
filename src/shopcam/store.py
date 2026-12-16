@@ -8,6 +8,11 @@
         flat.jpg       ... the true-scale top view, 20 px per mm
         measurements.json  marked-up dimensions, and what Claude asked for
 
+    A video snap (kind "video") has upload.<mov|mp4> and, instead of a mat:
+        frames/NNNN_<t>s.jpg  keyframes Claude sees (video.keyframes)
+        image.jpg             the first keyframe, so thumbs and crops still work
+        transcript.json       {text, segments: [{start, end, text}]} or {error}
+
 A snap is "pending" from upload until the phone sends its note (or skips it).
 The photo uploads the moment it's taken, while the user is still dictating, so
 Claude can wait for the note without making the upload wait for it.
@@ -19,6 +24,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -66,6 +72,7 @@ class Store:
 
         meta = {
             "id": snap_id,
+            "kind": "photo",
             "created": now.isoformat(timespec="seconds"),
             "created_ts": created_ts or time.time(),
             "note": note.strip(),
@@ -79,6 +86,92 @@ class Store:
         meta["mat"] = self._calibrate(d, img, data)
         self._write_meta(d, meta)
         return meta
+
+    def _new_dir(self, created_ts: float | None) -> tuple[str, Path, datetime]:
+        now = datetime.fromtimestamp(created_ts) if created_ts else datetime.now()
+        while True:
+            snap_id = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+            d = self.snaps_dir / snap_id
+            try:
+                d.mkdir()
+                return snap_id, d, now
+            except FileExistsError:
+                continue
+
+    def add_video(self, src: Path, filename: str = "video.mov", note: str = "",
+                  pending: bool = True, batch: str | None = None,
+                  request_id: str | None = None, created_ts: float | None = None,
+                  relay_id: str | None = None, request_text: str | None = None,
+                  transcriber=None, max_frames: int = 16) -> dict:
+        """Add a video (the file at src is moved in): keyframes + transcript.
+
+        transcriber(mp3_bytes) -> {text, segments} | None; it may raise. Without
+        one, whisper-cli is tried if installed.
+        """
+        from . import video
+
+        src = Path(src)
+        info = video.probe(src)  # raises ValueError on non-videos
+        ext = Path(filename).suffix.lower()
+        if ext not in video.VIDEO_EXT:
+            ext = ".mov"
+        snap_id, d, now = self._new_dir(created_ts)
+        up = d / f"upload{ext}"
+        shutil.move(str(src), up)
+        try:
+            frames = video.keyframes(up, d / "frames", max_frames=max_frames,
+                                     duration_s=info["duration_s"])
+            shutil.copy(d / "frames" / frames[0]["file"], d / "image.jpg")
+            with Image.open(d / "image.jpg") as im:
+                w, h = im.size
+        except Exception:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+
+        transcript: dict = {"text": "", "segments": []}
+        audio = video.extract_audio(up) if info["has_audio"] else None
+        if audio is None:
+            transcript["none"] = "no sound"
+        else:
+            try:
+                got = (transcriber or video.whisper_cli)(audio)
+                if got is None:
+                    transcript["error"] = "no transcriber (relay or whisper-cli) available"
+                else:
+                    transcript.update(text=(got.get("text") or "").strip(),
+                                      segments=got.get("segments") or [])
+            except Exception as e:
+                transcript["error"] = str(e)[:200]
+        (d / "transcript.json").write_text(json.dumps(transcript, indent=2))
+
+        meta = {
+            "id": snap_id,
+            "kind": "video",
+            "created": now.isoformat(timespec="seconds"),
+            "created_ts": created_ts or time.time(),
+            "note": note.strip(),
+            "pending": pending,
+            "batch": batch,
+            "request": request_text or self._request_text(request_id),
+            "relay_id": relay_id,
+            "width": info["width"] or w,
+            "height": info["height"] or h,
+            "duration_s": info["duration_s"],
+            "frames": frames,
+            "mat": None,
+        }
+        self._write_meta(d, meta)
+        return meta
+
+    def transcript(self, snap_id: str) -> dict | None:
+        f = self.snaps_dir / self.get(snap_id)["id"] / "transcript.json"
+        return json.loads(f.read_text()) if f.is_file() else None
+
+    def video_path(self, snap_id: str) -> Path | None:
+        return next((self.snaps_dir / self.get(snap_id)["id"]).glob("upload.*"), None)
+
+    def frame_path(self, snap_id: str, name: str) -> Path:
+        return self.snaps_dir / self.get(snap_id)["id"] / "frames" / name
 
     def _calibrate(self, d: Path, img: Image.Image, data: bytes | None = None) -> dict | None:
         """If the photo shows the mat: write calib.json + flat.jpg; return a summary."""
@@ -111,6 +204,8 @@ class Store:
     def recalibrate(self, snap_id: str) -> dict:
         """Run the mat detection again (e.g. after `shopcam mat-scale`)."""
         meta = self.get(snap_id)
+        if meta.get("kind") == "video":
+            return meta
         d = self.snaps_dir / meta["id"]
         with Image.open(d / "image.jpg") as im:
             meta["mat"] = self._calibrate(d, im.convert("RGB"))

@@ -8,6 +8,7 @@ Get photos from your iPhone into Claude Code. Snap a photo, dictate a note, and 
 - **`/shopcam:lastphoto [N]`**: Claude looks at the last photo, or the last N, with their notes.
 - **`/shopcam:showphotos [N]`**: opens them in Preview on your Mac so you can check they're the right ones. You can also run `shopcam open 3` from a terminal.
 - You can also just snap something from the home-screen icon, then tell Claude "see the last photo."
+- **Several shots, and video.** After a shot, **+ Photo**, **+ Video** and **+ Library** add more to the same send (one note for all). A video, up to about 3 minutes, reaches Claude as keyframes picked where the picture changes, plus a timestamped transcript of what you said. Claude can pull any other moment with `get_video_frame`.
 
 The phone talks to a small relay (a Cloudflare Worker, `relay/`), so it works from any network, including cellular. The Mac pulls new photos into `~/shopcam/snaps/`, and the relay drops its copies after 7 days.
 
@@ -35,6 +36,7 @@ cd relay && npm install && npx wrangler login
 npx wrangler r2 bucket create shopcam-snaps
 npx wrangler r2 bucket lifecycle add shopcam-snaps photos-7d snaps/ --expire-days 7 -y
 npx wrangler r2 bucket lifecycle add shopcam-snaps meta-7d meta/ --expire-days 7 -y
+npx wrangler r2 bucket lifecycle add shopcam-snaps uploads-1d --abort-multipart-days 1 -y
 npx wrangler deploy            # prints https://shopcam-relay.<you>.workers.dev
 shopcam setup-relay --print-token | npx wrangler secret put SHOPCAM_TOKEN
 shopcam setup-relay https://shopcam-relay.<you>.workers.dev   # checks it, prints phone URL + QR
@@ -47,7 +49,8 @@ Sign-up stays off on a self-hosted relay (`OPEN_SIGNUP = "0"` in `wrangler.toml`
 ## How it works
 
 - The phone page (`src/shopcam/static/index.html`) is served by the relay Worker (`relay/src/worker.js`, R2 storage). A local fallback, `shopcam serve`, runs a FastAPI server on port 8765. Photos upload as soon as you take them, and the note follows when you hit Send, so dictating doesn't slow the upload.
-- `shopcam mcp` is an MCP server (stdio). Before answering, it syncs new photos from the relay into `~/shopcam`. Its tools are `list_snaps`, `get_snap`, `get_recent`, `show_snaps`, `get_image_crop` (full-resolution zoom), `wait_for_snap` and `request_photo`.
+- `shopcam mcp` is an MCP server (stdio). Before answering, it syncs new photos from the relay into `~/shopcam`. Its tools are `list_snaps`, `get_snap`, `get_recent`, `show_snaps`, `get_image_crop` (full-resolution zoom), `get_video_frame`, `wait_for_snap` and `request_photo`.
+- Videos upload to the relay in 20 MB parts (R2 multipart, 500 MB max), and the phone makes the thumbnail. On sync the Mac picks up to 16 keyframes with ffmpeg (bundled through `imageio-ffmpeg`), extracts the audio and has the relay's Whisper transcribe it. Without a relay it falls back to `whisper-cli` if that's installed (`brew install whisper-cpp`, model at `~/.recording-to-prompt/models/ggml-base.bin` or `$WHISPER_MODEL`).
 - `request_photo` posts the request to the relay, has the relay send a Web Push to the phone app (falling back to ntfy if no phone has notifications on), and waits for the next photo and its note. The phone page polls the request and shows it at the top.
 
 ## Landing page

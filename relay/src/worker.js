@@ -12,12 +12,17 @@
 //
 // R2 layout (bucket binding SNAPS):
 //   snaps/<tid>/<id>.jpg       the upload as sent            } expire after 7 days
-//   meta/<tid>/<id>.json       note, pending, batch, request } (lifecycle rules)
+//   snaps/<tid>/v-<key>.<ext>  a video (meta.key), sent in parts } (lifecycle
+//   snaps/<tid>/v-<key>.poster.jpg  its thumbnail, made on the phone } rules)
+//   meta/<tid>/<id>.json       note, pending, batch, request }
+//   user/<tid>/uploads/<key>.json  a video upload in progress
 //   user/<tid>/account.json    {created} — the token is valid
 //   user/<tid>/request.json    what Claude is currently asking for, if anything
 //   user/<tid>/subs.json       Web Push subscriptions of their phone app(s)
 //   cfg/vapid.json             the VAPID key pair, made on first use
 // Ids sort by time (UTC ms), so "newer than X" is an R2 startAfter listing.
+// A video gets its id when its upload completes (not when it starts), so a
+// photo sent meanwhile can't move the Mac's cursor past it.
 
 import PAGE from "../../src/shopcam/static/index.html";
 import ICON from "../../src/shopcam/static/icon-tape.png";
@@ -26,6 +31,15 @@ import SW from "../../src/shopcam/static/sw.js";
 import { sendPush, vapidKeys } from "./webpush.js";
 
 const MAX_BYTES = 40 * 1024 * 1024;
+const MAX_VIDEO = 500 * 1024 * 1024;
+const PART_SIZE = 20 * 1024 * 1024; // R2 wants every part but the last the same size, ≥ 5 MB
+const MAX_PART = 25 * 1024 * 1024;
+const VIDEO_EXT = { "video/quicktime": ".mov", "video/mp4": ".mp4", "video/x-m4v": ".m4v" };
+
+function videoExt(filename, type) {
+  const m = /\.(mov|mp4|m4v)$/i.exec(filename || "");
+  return m ? "." + m[1].toLowerCase() : VIDEO_EXT[type] || ".mov";
+}
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -129,7 +143,7 @@ async function handleApi(request, env, path, t) {
   if (write && (await limited(env.WRITE_LIMIT, t))) return json({ error: "slow down" }, 429);
 
   if (path === "api/config" && method === "GET") {
-    return json({ transcribe: !!env.AI, push: true });
+    return json({ transcribe: !!env.AI, push: true, chunked: true, part_size: PART_SIZE, max_video: MAX_VIDEO });
   }
 
   if (path === "api/push/key" && method === "GET") {
@@ -156,7 +170,11 @@ async function handleApi(request, env, path, t) {
     if (!buf.length) return json({ error: "no audio" }, 400);
     if (buf.length > MAX_AUDIO) return json({ error: "clip too long" }, 413);
     const r = await env.AI.run(WHISPER, { audio: base64(buf), language: "en" });
-    return json({ text: (r.text || "").trim() });
+    const out = { text: (r.text || "").trim() };
+    if (new URL(request.url).searchParams.get("segments")) {
+      out.segments = (r.segments || []).map((s) => ({ start: s.start, end: s.end, text: (s.text || "").trim() }));
+    }
+    return json(out);
   }
 
   if (path === "api/snaps" && method === "POST") {
@@ -182,6 +200,76 @@ async function handleApi(request, env, path, t) {
     });
     await env.SNAPS.put(`meta/${t}/${id}.json`, JSON.stringify(meta));
     return json(meta);
+  }
+
+  // Videos: too big for one request, so the phone sends them in parts (R2 multipart).
+  if (path === "api/uploads" && method === "POST") {
+    const body = await request.json();
+    const size = Number(body.size) || 0;
+    if (size <= 0) return json({ error: "no size" }, 400);
+    if (size > MAX_VIDEO) return json({ error: "video too large (keep it under ~3 minutes)" }, 413);
+    const type = String(body.type || "").startsWith("video/") ? String(body.type) : "video/quicktime";
+    const filename = String(body.filename || "video.mov").slice(0, 200);
+    const ukey = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const key = `snaps/${t}/v-${ukey}${videoExt(filename, type)}`;
+    const mp = await env.SNAPS.createMultipartUpload(key, { httpMetadata: { contentType: type } });
+    const rec = { key, upload_id: mp.uploadId, filename, type, size, batch: body.batch || null,
+                  request_id: body.request_id || null, created_ts: Date.now() / 1000 };
+    await env.SNAPS.put(`user/${t}/uploads/${ukey}.json`, JSON.stringify(rec));
+    return json({ upload: ukey, part_size: PART_SIZE });
+  }
+  let u = path.match(/^api\/uploads\/([0-9a-f]{16})(?:\/(parts\/(\d{1,3})|poster|complete))?$/);
+  if (u) {
+    const recObj = await env.SNAPS.get(`user/${t}/uploads/${u[1]}.json`);
+    if (!recObj) return json({ error: "no such upload" }, 404);
+    const rec = await recObj.json();
+    const mp = env.SNAPS.resumeMultipartUpload(rec.key, rec.upload_id);
+    if (u[3] && method === "PUT") {
+      const n = Number(u[3]);
+      if (n < 1 || n > 1000) return json({ error: "bad part" }, 400);
+      if (Number(request.headers.get("Content-Length") || 0) > MAX_PART) return json({ error: "part too large" }, 413);
+      const buf = await request.arrayBuffer();
+      if (!buf.byteLength || buf.byteLength > MAX_PART) return json({ error: "bad part size" }, 400);
+      const part = await mp.uploadPart(n, buf);
+      return json({ part_number: part.partNumber, etag: part.etag });
+    }
+    if (u[2] === "poster" && method === "PUT") {
+      const buf = await request.arrayBuffer();
+      if (!buf.byteLength || buf.byteLength > 2 * 1024 * 1024) return json({ error: "bad poster" }, 400);
+      await env.SNAPS.put(rec.key.replace(/\.[a-z0-9]+$/, ".poster.jpg"), buf, { httpMetadata: { contentType: "image/jpeg" } });
+      return json({ ok: true });
+    }
+    if (u[2] === "complete" && method === "POST") {
+      const body = await request.json();
+      const parts = (body.parts || []).map((p) => ({ partNumber: Number(p.part_number), etag: String(p.etag) }));
+      if (!parts.length) return json({ error: "no parts" }, 400);
+      const obj = await mp.complete(parts.sort((a, b) => a.partNumber - b.partNumber));
+      if (obj.size > MAX_VIDEO) {
+        await env.SNAPS.delete(rec.key);
+        return json({ error: "video too large" }, 413);
+      }
+      const now = Date.now();
+      const id = newId(now);
+      const req = await env.SNAPS.get(`user/${t}/request.json`).then((o) => o && o.json());
+      const meta = {
+        id, kind: "video", key: rec.key,
+        created_ts: rec.created_ts, updated_ts: now / 1000,
+        filename: rec.filename, content_type: rec.type, size: obj.size,
+        note: String(body.note || "").trim(),
+        pending: body.pending !== false,
+        batch: rec.batch,
+        request: req && rec.request_id === req.id ? req.text : null,
+      };
+      await env.SNAPS.put(`meta/${t}/${id}.json`, JSON.stringify(meta));
+      await env.SNAPS.delete(`user/${t}/uploads/${u[1]}.json`);
+      return json(meta);
+    }
+    if (!u[2] && method === "DELETE") {
+      try { await mp.abort(); } catch {}
+      await env.SNAPS.delete([`user/${t}/uploads/${u[1]}.json`, rec.key.replace(/\.[a-z0-9]+$/, ".poster.jpg")]);
+      return json({ ok: true });
+    }
+    return json({ error: "not found" }, 404);
   }
 
   let m = path.match(/^api\/snaps\/([^/]+)$/);
@@ -211,10 +299,15 @@ async function handleApi(request, env, path, t) {
     return json(since ? metas : metas.reverse());
   }
 
-  m = path.match(/^snaps\/([^/]+)\/(thumb|image)\.jpg$/);
+  m = path.match(/^snaps\/([^/]+)\/(thumb\.jpg|image\.jpg|video)$/);
   if (m && method === "GET") {
     if (!validId(m[1])) return new Response("not found", { status: 404 });
-    const obj = await env.SNAPS.get(`snaps/${t}/${m[1]}.jpg`);
+    let obj = m[2] === "video" ? null : await env.SNAPS.get(`snaps/${t}/${m[1]}.jpg`);
+    if (!obj) { // a video: the file itself, or the poster the phone made for it
+      const meta = await readMeta(env, t, m[1]);
+      if (!meta?.key) return new Response("not found", { status: 404 });
+      obj = await env.SNAPS.get(m[2] === "video" ? meta.key : meta.key.replace(/\.[a-z0-9]+$/, ".poster.jpg"));
+    }
     if (!obj) return new Response("not found", { status: 404 });
     return new Response(obj.body, {
       headers: {

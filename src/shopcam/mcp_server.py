@@ -12,6 +12,7 @@ from .images import CLAUDE_MAX_PX, jpeg_bytes
 from .notify import push
 from .relay import Relay, RelayError
 from .store import SnapNotFound, Store
+from .video import transcript_lines
 
 INSTRUCTIONS = """\
 shopcam: photos the user takes on their iPhone, usually of physical parts
@@ -26,6 +27,10 @@ printed shopcam mat and is measured automatically (outline, size, corner
 radius, holes; 0.05 mm/px); the user checks it on their Mac and sends it.
 No item list needed; add items only for extra features you need by name.
 id="new" asks for the photo too. Outlines for build123d/OpenSCAD → get_outline.
+The user can also send videos (e.g. showing how a part moves or fails): they
+come back as timestamped keyframes plus a transcript of what was said; use
+get_video_frame(id, t_s) for a frame between keyframes. request_photo can ask
+for a video ("short video of the hinge opening and closing").
 """
 
 mcp = MCPServer("shopcam", instructions=INSTRUCTIONS)
@@ -78,11 +83,47 @@ def _describe(meta: dict) -> str:
                 mat += f"; {len(got)} measurement(s): " + ", ".join(m["name"] for m in got)
         except SnapNotFound:
             pass
+    if meta.get("kind") == "video":
+        return (f"snap {meta['id']} taken {meta['created']}: video {meta.get('duration_s', 0):.1f} s, "
+                f"{meta['width']}x{meta['height']} px, {len(meta.get('frames', []))} keyframes"
+                f"{status}{batch}{asked}\nnote: {note}\n{_transcript_text(meta)}")
     return (f"snap {meta['id']} taken {meta['created']}, "
             f"{meta['width']}x{meta['height']} px{status}{batch}{asked}{mat}\nnote: {note}")
 
 
-def _snap_content(meta: dict, max_px: int = CLAUDE_MAX_PX) -> list:
+def _transcript_text(meta: dict) -> str:
+    try:
+        tr = store().transcript(meta["id"]) or {}
+    except SnapNotFound:
+        tr = {}
+    if tr.get("none"):
+        return "transcript: (no sound)"
+    if tr.get("error"):
+        return f"transcript: (not transcribed: {tr['error']})"
+    lines = transcript_lines(tr)
+    return "transcript (speech-to-text, expect slips):\n" + lines if lines.strip() else "transcript: (no speech)"
+
+
+def _spread(items: list, k: int) -> list:
+    if len(items) <= k:
+        return items
+    return [items[round(i * (len(items) - 1) / (k - 1))] for i in range(k)] if k > 1 else items[:1]
+
+
+VIDEO_FRAME_PX = 1024
+
+
+def _snap_content(meta: dict, max_px: int = CLAUDE_MAX_PX, max_frames: int | None = None) -> list:
+    if meta.get("kind") == "video":
+        frames = meta.get("frames") or []
+        if max_frames:
+            frames = _spread(frames, max_frames)
+        out: list = [_describe(meta)]
+        for f in frames:
+            data, _ = jpeg_bytes(store().frame_path(meta["id"], f["file"]),
+                                 max_px=min(max_px, VIDEO_FRAME_PX))
+            out += [f"snap {meta['id']} t={f['t']:.1f}s", Image(data=data, format="jpeg")]
+        return out
     data, _ = jpeg_bytes(store().image_path(meta["id"]), max_px=max_px)
     return [_describe(meta), Image(data=data, format="jpeg")]
 
@@ -108,8 +149,9 @@ def list_snaps(limit: int = 10) -> str:
 def get_snap(id: str = "latest", include_batch: bool = True) -> list:
     """Get a snap's photo and note. id is a snap id or "latest".
 
-    Photos uploaded together (several picked from the library at once) share a
-    batch and one note; with include_batch, all of them come back together.
+    Photos and videos sent together share a batch and one note; with
+    include_batch, all of them come back together. A video comes back as its
+    transcript plus timestamped keyframes.
     """
     sync()
     try:
@@ -140,8 +182,29 @@ def get_recent(n: int = 3) -> list:
     max_px = CLAUDE_MAX_PX if len(metas) <= 4 else 1024
     out: list = [f"{len(metas)} most recent photo(s), oldest first:"]
     for m in metas:
-        out += _snap_content(m, max_px=max_px)
+        out += _snap_content(m, max_px=max_px, max_frames=6 if len(metas) > 4 else None)
     return _note_relay(out)
+
+
+@mcp.tool()
+def get_video_frame(id: str, t_s: float, max_px: int = CLAUDE_MAX_PX) -> list:
+    """One frame of a video snap at t_s seconds, at full resolution: for
+    detail between the keyframes get_snap returned."""
+    try:
+        meta = store().get(id)
+    except SnapNotFound:
+        return [f"No snap {id!r}."]
+    if meta.get("kind") != "video":
+        return [f"Snap {meta['id']} is a photo, not a video; use get_image_crop."]
+    from .video import frame_at
+    path = store().video_path(meta["id"])
+    t = min(max(0.0, t_s), max(0.0, meta.get("duration_s", 0) - 0.05))
+    try:
+        data = frame_at(path, t, max_px=max_px)
+    except Exception as e:
+        return [f"Couldn't get a frame at {t_s}s: {e}"]
+    return [f"snap {meta['id']} frame at t={t:.2f}s of {meta.get('duration_s', 0):.1f}s",
+            Image(data=data, format="jpeg")]
 
 
 def _resolve(ids: list[str] | None, n: int) -> list[dict]:
@@ -231,7 +294,10 @@ async def request_photo(what: str = "", timeout_s: int = 300) -> list:
     dictated note once they send it.
 
     `what` is a short instruction, e.g. "the hinge from the side, both parts
-    in frame". Empty means "whatever you want to show me".
+    in frame". Empty means "whatever you want to show me". To see motion or
+    hear an explanation, ask for a video, e.g. "short video of the latch
+    closing, talk through what's wrong"; it comes back as keyframes plus a
+    transcript. They may send several photos/videos at once.
     """
     req = store().set_request(what or "Snap whatever you want to show Claude")
     relay = Relay.from_config(store())

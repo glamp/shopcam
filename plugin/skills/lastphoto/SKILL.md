@@ -14,6 +14,10 @@ argument-hint: "[N, default 1]"
   the user can tell they're the right ones. If they doubt it, call
   `show_snaps` to open the same photos in Preview on their Mac.
 - Notes come from iOS dictation, so expect speech-to-text slips.
+- A video comes back as timestamped keyframes plus a transcript (speech-to-text,
+  so expect slips there too). Read them together: what was said at [00:12] goes
+  with the frame near t=12s. For a moment between keyframes, call
+  `get_video_frame(id, t_s)`.
 - Need detail (a gap, a thread, a label, a layer line)? Call `get_image_crop`
   on that region instead of guessing from the downscaled image.
 - Relate what you see to the work in this session (the part, the print, the

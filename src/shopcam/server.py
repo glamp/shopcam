@@ -14,6 +14,7 @@ from .store import SnapNotFound, Store
 
 STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD = 40 * 1024 * 1024
+MAX_VIDEO = 500 * 1024 * 1024
 
 
 class Fit(BaseModel):
@@ -84,6 +85,9 @@ def create_app(store: Store | None = None) -> FastAPI:
     async def upload(file: UploadFile = File(...), note: str = Form(""),
                      batch: str | None = Form(None), pending: bool = Form(True),
                      request_id: str | None = Form(None)):
+        from .video import is_video
+        if is_video(file.filename or "", file.content_type or ""):
+            return await _upload_video(file, note, batch, pending, request_id)
         data = await file.read()
         if not data:
             raise HTTPException(400, "empty upload")
@@ -96,6 +100,32 @@ def create_app(store: Store | None = None) -> FastAPI:
         except Exception as e:  # PIL can't read it
             raise HTTPException(400, f"not an image: {e}")
 
+    async def _upload_video(file: UploadFile, note, batch, pending, request_id):
+        import os
+        import tempfile
+
+        from starlette.concurrency import run_in_threadpool
+        fd, tmp = tempfile.mkstemp(dir=store.root, suffix=".part")
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as f:
+                while chunk := await file.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_VIDEO:
+                        raise HTTPException(413, "video too large")
+                    f.write(chunk)
+            if not size:
+                raise HTTPException(400, "empty upload")
+            try:
+                return await run_in_threadpool(
+                    store.add_video, tmp, file.filename or "video.mov", note=note,
+                    pending=pending, batch=batch, request_id=request_id)
+            except ValueError as e:
+                raise HTTPException(400, f"not a video: {e}")
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
     @app.patch("/api/snaps/{snap_id}")
     def patch(snap_id: str, body: NotePatch):
         try:
@@ -105,7 +135,7 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.get("/api/config")
     def config():
-        return {"transcribe": False}  # the mic button needs the relay (Workers AI)
+        return {"transcribe": False, "chunked": False}  # the mic button needs the relay (Workers AI)
 
     @app.get("/api/request")
     def current_request():

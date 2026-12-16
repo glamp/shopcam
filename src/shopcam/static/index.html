@@ -111,15 +111,22 @@
   .lib { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 20px; height: 48px;
          border-radius: 6px; font-size: 15px; font-weight: 600; color: var(--fg); background: var(--panel2); box-shadow: inset 0 0 0 1px var(--line); }
   .lib:active { background: var(--line); }
+  .lib + .lib { margin-top: 10px; }
 
   /* ---- compose ---- */
   #compose { display: none; margin-top: 18px; padding: 12px; animation: rise .22s ease-out; }
   #compose.on { display: block; }
   .shots { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; }
   .shot { position: relative; flex: 0 0 auto; scroll-snap-align: start; }
-  .shot img { display: block; height: 36dvh; max-width: 72vw; object-fit: cover; border-radius: 3px; background: var(--panel2); }
+  .shot img, .shot video { display: block; height: 36dvh; max-width: 72vw; object-fit: cover; border-radius: 3px; background: var(--panel2); }
   .shots.single .shot { flex-basis: 100%; }
-  .shots.single .shot img { width: 100%; max-width: none; }
+  .shots.single .shot img, .shots.single .shot video { width: 100%; max-width: none; }
+  .shot .kind { position: absolute; left: 8px; top: 8px; padding: 5px 8px; border-radius: 4px; background: #000b; color: var(--fg); }
+  .adders { display: flex; gap: 8px; margin-top: 10px; }
+  .adders label { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 40px; border-radius: 6px;
+                  font-size: 14px; font-weight: 600; background: var(--panel2); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+  .adders label:active { background: var(--line); }
+  #compose.sending .adders, #compose.sending .actions { opacity: .4; pointer-events: none; }
   /* scale bar progress */
   .track { position: relative; height: 12px; margin-top: 8px; background: var(--panel2); overflow: hidden; border-radius: 2px; }
   .bar { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--amber); transition: width .15s; }
@@ -180,6 +187,7 @@
   .print .img { position: relative; }
   .print img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--panel2); }
   .print .wip { position: absolute; top: 6px; left: 6px; padding: 3px 6px; border-radius: 3px; background: #000b; color: var(--amber); }
+  .print .vid { position: absolute; bottom: 6px; right: 6px; padding: 3px 6px; border-radius: 3px; background: #000b; color: var(--fg); }
   .print .meta { padding: 8px 9px 10px; }
   .print .meta small { display: block; color: #7d7a73; margin-bottom: 4px; }
   .print .meta span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -224,12 +232,22 @@
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="M21 15.5l-5-5L5 21"/></svg>
     Choose from library
   </label>
+  <label class="lib" for="vid">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>
+    Record video
+  </label>
 </section>
 <input id="cam" type="file" accept="image/*" capture="environment">
-<input id="lib" type="file" accept="image/*" multiple>
+<input id="vid" type="file" accept="video/*" capture="environment">
+<input id="lib" type="file" accept="image/*,video/*" multiple>
 
 <section id="compose" class="card">
   <div class="shots" id="shots"></div>
+  <div class="adders">
+    <label for="cam">+ Photo</label>
+    <label for="vid">+ Video</label>
+    <label for="lib">+ Library</label>
+  </div>
   <div class="note" id="noteBox">
     <textarea id="note" rows="1" placeholder="Note for Claude…"></textarea>
     <button class="mic" id="mic" aria-label="Dictate" hidden>
@@ -259,7 +277,9 @@ const $ = (id) => document.getElementById(id);
 const ICON_MIC = $("micIcon").innerHTML;
 const ICON_STOP = '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>';
 const ICON_SPIN = '<path d="M12 3a9 9 0 1 0 9 9"/>';
-let current = null; // { batch, items: [{ url, el, promise }] }
+let current = null; // { batch, items: [{ url, el, video, promise }] }
+let cfg = {};
+const MAX_VIDEO = 500 * 1024 * 1024;
 let request = null; // what Claude asked for
 let recorder = null, chunks = [], recStart = 0, recTimer = 0;
 
@@ -274,25 +294,90 @@ const stamp = (id) => { const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/.exec(id); 
 
 // ---- capture + upload ------------------------------------------------------
 
-function upload(file, batch, el) {
+const isVideo = (f) => (f.type || "").startsWith("video/") || /\.(mov|mp4|m4v)$/i.test(f.name || "");
+
+function xhrSend(method, url, body, onProgress, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded); };
+    xhr.onload = () => {
+      let j = null; try { j = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 200) resolve(j);
+      else reject(new Error((j && j.error) || xhr.status));
+    };
+    xhr.onerror = () => reject(new Error("network error"));
+    xhr.send(body);
+  });
+}
+
+// A still from about half a second in, for the Recent grid (the relay can't decode video).
+function posterOf(url) {
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+    const done = (b) => { clearTimeout(timer); v.removeAttribute("src"); v.load(); resolve(b); };
+    const timer = setTimeout(() => done(null), 8000);
+    v.onloadeddata = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); };
+    v.onseeked = () => {
+      const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+      if (!c.width) return done(null);
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      c.toBlob((b) => done(b), "image/jpeg", 0.8);
+    };
+    v.onerror = () => done(null);
+  });
+}
+
+// Videos go to the relay in parts (one request can't carry a few hundred MB).
+async function uploadChunked(file, batch, url, setBar) {
+  const start = await xhrSend("POST", "api/uploads", JSON.stringify({
+    filename: file.name || "video.mov", type: file.type, size: file.size, batch, request_id: request && request.id,
+  }), null, { "Content-Type": "application/json" });
+  const base = `api/uploads/${start.upload}`, size = start.part_size;
+  try {
+    const parts = [];
+    for (let off = 0, n = 1; off < file.size; off += size, n++) {
+      const chunk = file.slice(off, Math.min(off + size, file.size));
+      for (let tries = 0; ; tries++) {
+        try { parts.push(await xhrSend("PUT", `${base}/parts/${n}`, chunk, (l) => setBar((off + l) / file.size))); break; }
+        catch (e) { if (tries >= 2) throw e; await new Promise((r) => setTimeout(r, 1500 * (tries + 1))); }
+      }
+    }
+    const poster = await posterOf(url);
+    if (poster) await xhrSend("PUT", `${base}/poster`, poster).catch(() => {});
+    return await xhrSend("POST", `${base}/complete`, JSON.stringify({ parts, pending: true }), null,
+                         { "Content-Type": "application/json" });
+  } catch (e) {
+    fetch(base, { method: "DELETE" }).catch(() => {});
+    throw e;
+  }
+}
+
+function upload(file, batch, el, url) {
+  const badge = el.querySelector(".badge");
+  const setBar = (f) => { el.querySelector(".bar").style.width = (100 * Math.min(1, f)) + "%"; };
+  const ok = (m) => { setBar(1); badge.innerHTML = CHECK + "Uploaded"; el.classList.add("done"); uploadStatus(); return m; };
+  const bad = (e) => { badge.textContent = /too large|413/.test(e.message) ? "Too large" : "Failed"; el.classList.add("fail"); uploadStatus(); throw e; };
+  if (isVideo(file) && cfg.chunked) return uploadChunked(file, batch, url, setBar).then(ok, bad);
+  return uploadForm(file, batch, el).then(ok, bad);
+}
+
+function uploadForm(file, batch, el) {
   const fd = new FormData();
   fd.append("file", file, file.name || "photo.jpg");
   fd.append("pending", "true");
   if (batch) fd.append("batch", batch);
   if (request) fd.append("request_id", request.id);
-  const badge = el.querySelector(".badge");
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "api/snaps");
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) el.querySelector(".bar").style.width = (100 * e.loaded / e.total) + "%"; };
-    xhr.onload = () => {
-      if (xhr.status === 200) { el.querySelector(".bar").style.width = "100%"; badge.innerHTML = CHECK + "Uploaded"; el.classList.add("done"); resolve(JSON.parse(xhr.responseText)); }
-      else { badge.textContent = "Rejected"; el.classList.add("fail"); reject(new Error(xhr.responseText || xhr.status)); }
-      uploadStatus();
-    };
-    xhr.onerror = () => { badge.textContent = "Failed"; el.classList.add("fail"); reject(new Error("network error")); uploadStatus(); };
-    xhr.send(fd);
-  });
+  return xhrSend("POST", "api/snaps", fd, (l) => { el.querySelector(".bar").style.width = (100 * l / file.size) + "%"; });
+}
+
+function counted(items) {
+  const v = items.filter((i) => i.video).length, p = items.length - v;
+  return [p && `${p} PHOTO${p > 1 ? "S" : ""}`, v && `${v} VIDEO${v > 1 ? "S" : ""}`].filter(Boolean).join(" · ");
 }
 
 function uploadStatus() {
@@ -300,42 +385,63 @@ function uploadStatus() {
   const els = current.items.map((i) => i.el);
   const fail = els.filter((e) => e.classList.contains("fail")).length;
   const done = els.filter((e) => e.classList.contains("done")).length;
+  const sending = current.sending ? "SENDING · " : "";
   if (fail) setStatus(`ERR · ${fail} FAILED`);
-  else if (done === els.length) setStatus(els.length > 1 ? `${els.length} PHOTOS OK` : "PHOTO OK");
-  else setStatus(`UPLOADING ${done}/${els.length}`);
+  else if (done === els.length) setStatus(`${counted(current.items)} OK`);
+  else setStatus(`${sending}UPLOADING ${done}/${els.length}`);
 }
 
 function start(files) {
   if (!files.length) return;
   if (current) finish(null); // an unsent previous one: release it without a note
-  const batch = files.length > 1 ? "b" + Date.now().toString(36) : null;
-  const shots = $("shots"); shots.innerHTML = ""; shots.classList.toggle("single", files.length === 1);
-  current = { batch, items: [] };
-  for (const file of files) {
-    const el = document.createElement("div");
-    el.className = "shot";
-    const url = URL.createObjectURL(file);
-    el.innerHTML = `<img src="${url}" alt=""><div class="track"><div class="bar"></div></div><div class="badge cap-label"></div>`;
-    shots.appendChild(el);
-    const item = { url, el, promise: upload(file, batch, el) };
-    item.promise.catch(() => {});
-    current.items.push(item);
-  }
+  $("shots").innerHTML = "";
+  current = { batch: "b" + Date.now().toString(36), items: [] };
   $("note").value = ""; grow();
+  addFiles(files);
   $("idle").style.display = "none";
   $("compose").classList.add("on");
-  uploadStatus();
   window.scrollTo({ top: 0 });
 }
 
+// More photos/videos into the open batch (they share its note).
+function addFiles(files) {
+  if (!current || current.sending) return;
+  const shots = $("shots");
+  for (const file of files) {
+    const video = isVideo(file);
+    if (video && file.size > MAX_VIDEO) { toast("That video is too big: keep clips under about 3 minutes."); continue; }
+    const el = document.createElement("div");
+    el.className = "shot";
+    const url = URL.createObjectURL(file);
+    el.innerHTML = (video
+      ? `<video src="${url}#t=0.3" muted playsinline preload="metadata"></video><span class="kind cap-label">Video</span>`
+      : `<img src="${url}" alt="">`) +
+      `<div class="track"><div class="bar"></div></div><div class="badge cap-label"></div>`;
+    shots.appendChild(el);
+    const item = { url, el, video, promise: upload(file, current.batch, el, url) };
+    item.promise.catch(() => {});
+    current.items.push(item);
+    el.scrollIntoView({ behavior: "smooth", inline: "end", block: "nearest" });
+  }
+  shots.classList.toggle("single", current.items.length === 1);
+  uploadStatus();
+}
+
 async function finish(note) {
-  const job = current; current = null;
+  const job = current;
+  if (job && note !== null && job.items.some((i) => !i.el.classList.contains("done") && !i.el.classList.contains("fail"))) {
+    // Still uploading (a long video): keep the progress in view until it's up.
+    job.sending = true; $("compose").classList.add("sending"); uploadStatus();
+    await Promise.allSettled(job.items.map((i) => i.promise));
+    $("compose").classList.remove("sending");
+  }
+  current = null;
   await stopRecording(true);
   micIcon(ICON_MIC, "");
   $("compose").classList.remove("on");
   $("idle").style.display = "";
   if (!job) return;
-  if (note !== null) showSent(job.items.length);
+  if (note !== null) showSent(job.items);
   const results = await Promise.allSettled(job.items.map((i) => i.promise));
   const ok = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
   await Promise.all(ok.map((m) => fetch(`api/snaps/${m.id}`, {
@@ -343,21 +449,22 @@ async function finish(note) {
     body: JSON.stringify({ note: note ?? "", pending: false }),
   }).catch(() => {})));
   job.items.forEach((i) => URL.revokeObjectURL(i.url));
-  if (note !== null && ok.length < job.items.length) toast(`${job.items.length - ok.length} photo(s) didn't upload`);
+  if (note !== null && ok.length < job.items.length) toast(`${job.items.length - ok.length} item(s) didn't upload`);
   loadRecent(); loadRequest();
 }
 
-function showSent(n) {
+function showSent(items) {
   const d = new Date();
-  $("sentSub").textContent = (n > 1 ? `${n} PHOTOS · ` : "") +
+  $("sentSub").textContent = (items.length > 1 || items.some((i) => i.video) ? counted(items) + " · " : "") +
     d.toLocaleDateString(undefined, { month: "short", day: "numeric" }).toUpperCase() + " · " +
     d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   $("sent").classList.add("on");
   setTimeout(() => $("sent").classList.remove("on"), 1200);
 }
 
-$("cam").onchange = (e) => { start([...e.target.files]); e.target.value = ""; };
-$("lib").onchange = (e) => { start([...e.target.files]); e.target.value = ""; };
+for (const id of ["cam", "vid", "lib"]) {
+  $(id).onchange = (e) => { const f = [...e.target.files]; (current ? addFiles : start)(f); e.target.value = ""; };
+}
 $("send").onclick = () => finish($("note").value);
 $("skip").onclick = () => finish("");
 
@@ -420,12 +527,13 @@ $("mic").onclick = async () => {
 async function loadRecent() {
   try {
     const snaps = await (await fetch("api/snaps?limit=12")).json();
-    $("count").textContent = snaps.length ? `${snaps.length} PHOTOS` : "";
+    $("count").textContent = snaps.length ? `${snaps.length} SENT` : "";
     $("recent").innerHTML = snaps.length
       ? `<div class="grid">${snaps.map((s) => `
           <div class="print card"><div class="img">
-            <img src="snaps/${s.id}/thumb.jpg" loading="lazy" alt="">
-            ${s.pending ? '<span class="wip cap-label">Note pending</span>' : ""}</div>
+            <img src="snaps/${s.id}/thumb.jpg" loading="lazy" alt="" onerror="this.style.visibility='hidden'">
+            ${s.pending ? '<span class="wip cap-label">Note pending</span>' : ""}
+            ${s.kind === "video" ? '<span class="vid cap-label">▶ Video</span>' : ""}</div>
             <div class="meta"><small class="cap-label">${stamp(s.id)}</small>
             ${s.note ? `<span>${esc(s.note)}</span>` : '<span class="none">No note</span>'}</div></div>`).join("")}</div>`
       : `<div class="empty card">Photos you send show up here.</div>`;
@@ -451,7 +559,6 @@ function setConn(ok) {
 }
 
 async function loadConfig() {
-  let cfg = {};
   try { cfg = await (await fetch("api/config")).json(); } catch {}
   $("mic").hidden = !(cfg.transcribe && navigator.mediaDevices && window.MediaRecorder);
   if (cfg.push) setupPush();

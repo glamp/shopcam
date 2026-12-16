@@ -14,6 +14,9 @@ the user's phone.
 - If not, write the request from context: what you need to see and from which
   angle, e.g. "Hinge from the side, both parts in frame". If nothing in the
   session points anywhere, leave `what` empty.
+- If motion matters (how a hinge swings, where a latch slips) or an explanation
+  would help, ask for a video instead, e.g. "Short video of the latch closing,
+  talk through what goes wrong". It comes back as keyframes + transcript.
 - Before calling, tell the user in one line that you've pinged their phone.
 - The call blocks until they send the photo (default 5 min). If it times out,
   say so and stop; don't call it again unprompted.
